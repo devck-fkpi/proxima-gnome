@@ -19,6 +19,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 T=${1:-$(mktemp -d -t proxima-nested.XXXXXX)}
+mkdir -p "$T"
 T=$(cd "$T" && pwd)
 uuid=$(sed -n 's/.*"uuid": *"\([^"]*\)".*/\1/p' "$repo/extension/metadata.json")
 
