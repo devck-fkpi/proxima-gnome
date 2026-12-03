@@ -63,11 +63,22 @@ if [ "$(gsettings get org.gnome.shell disable-user-extensions)" = "true" ]; then
     echo "Ojo: las extensiones de usuario están desactivadas (Extensiones > Extensiones de usuario)."
 fi
 
-cat << EOF
+already_enabled=false
+if gsettings get org.gnome.shell enabled-extensions | grep -qF "'$uuid'"; then
+    already_enabled=true
+fi
 
-En Wayland, GNOME Shell solo descubre extensiones nuevas al iniciar sesión.
-Cierra sesión y vuelve a entrar una vez.$($enable || printf '%s' "
-Después actívala con:  gnome-extensions enable $uuid")
-
-Si algo falla:  journalctl --user -b -g Proxima
-EOF
+echo
+if $already_enabled && ! $enable; then
+    # Actualización: la activación se conserva y la shell en marcha sigue con el código
+    # que cargó al iniciar sesión.
+    echo "Ya estaba activada. La versión nueva se carga al cerrar sesión y volver a entrar."
+else
+    echo "En Wayland, GNOME Shell solo descubre extensiones nuevas al iniciar sesión."
+    echo "Cierra sesión y vuelve a entrar una vez."
+    if ! $already_enabled; then
+        echo "Después actívala con:  gnome-extensions enable $uuid"
+    fi
+fi
+echo
+echo "Si algo falla:  journalctl --user -b -g Proxima"
