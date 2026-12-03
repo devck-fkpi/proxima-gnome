@@ -1,0 +1,32 @@
+/* Proxima */
+
+.proxima-panel-label {
+  /* El texto ya llega truncado a 28 caracteres; esto es por si la fuente es muy ancha. */
+  max-width: 26em;
+}
+
+.proxima-color {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  margin-right: 8px;
+}
+
+.proxima-event-label {
+  max-width: 32em;
+}
+
+.proxima-copy {
+  padding: 2px 6px;
+  margin-left: 8px;
+  border-radius: 6px;
+}
+
+.proxima-copy:hover,
+.proxima-copy:focus {
+  background-color: rgba(127, 127, 127, 0.25);
+}
+
+.proxima-info {
+  font-size: 0.9em;
+}

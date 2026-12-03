@@ -44,6 +44,7 @@ async function edsEvents(now, until) {
     const raw = [];
     let failedSources = 0;
     let badEvents = 0;
+    let calendars = 0;
     const tz = ECal.util_get_system_timezone();
 
     const toUnix = t => t.as_timet_with_zone(t.get_timezone() ?? tz);
@@ -98,6 +99,7 @@ async function edsEvents(now, until) {
                 continue;
             }
             clients.push(client);
+            calendars++;
             if (tz)
                 client.set_default_timezone(tz);
 
@@ -138,7 +140,7 @@ async function edsEvents(now, until) {
         while (ctx.iteration(false))
             ;
     }
-    return {raw, failedSources, badEvents};
+    return {raw, calendars, failedSources, badEvents};
 }
 
 async function main() {
@@ -149,13 +151,13 @@ async function main() {
     const until = now + 7 * 86400;
     const fixture = GLib.getenv('PROXIMA_FIXTURE');
 
-    let raw, failedSources = 0, badEvents = 0;
+    let raw, calendars = 1, failedSources = 0, badEvents = 0;
     if (fixture)
         raw = fixtureEvents(fixture, now);
     else
-        ({raw, failedSources, badEvents} = await edsEvents(from, until));
+        ({raw, calendars, failedSources, badEvents} = await edsEvents(from, until));
 
-    out({ok: true, now, failedSources, badEvents, events: selectEvents(raw, now)});
+    out({ok: true, now, calendars, failedSources, badEvents, events: selectEvents(raw, now)});
 }
 
 try {
