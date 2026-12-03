@@ -1,0 +1,31 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  logica:
+    name: Lógica pura (gjs)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # Europe/Madrid cubre los cambios de hora en la agrupación por días.
+        tz: [UTC, Europe/Madrid]
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar gjs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gjs
+
+      - name: Versión de gjs
+        run: gjs --version
+
+      - name: Tests
+        run: gjs -m tests/logic.test.js
