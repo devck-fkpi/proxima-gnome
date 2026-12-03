@@ -1,0 +1,10 @@
+# Paquetes de gnome-extensions pack
+*.shell-extension.zip
+
+# Directorios de prueba de tests/nested/run-nested.sh si se crean dentro del repo
+/proxima-nested*/
+
+# Editores
+.vscode/
+.idea/
+*.swp
