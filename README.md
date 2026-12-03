@@ -1,44 +1,55 @@
 # Proxima para GNOME
 
-Tus próximas reuniones en la barra superior de GNOME Shell. Es la versión para GNOME de [fitnesskpi/proxima](https://github.com/fitnesskpi/proxima) (macOS): una extensión de GNOME Shell que no habla con Google ni con ningún servidor. Lee los calendarios que GNOME ya sincroniza desde Cuentas en línea. No hay tokens, OAuth ni configuración.
+[![Tests](https://github.com/devck-fkpi/proxima-gnome/actions/workflows/tests.yml/badge.svg)](https://github.com/devck-fkpi/proxima-gnome/actions/workflows/tests.yml)
 
-![Barra superior](docs/barra.png)
+Tu próxima reunión en la barra superior de GNOME Shell, con cuenta atrás y unión en un clic.
 
-![Menú](docs/menu.png)
+![La próxima reunión y su cuenta atrás en la barra superior](docs/barra.png)
 
-*(Capturas con datos ficticios.)*
+<img src="docs/menu.png" alt="Menú con la próxima reunión y las de los próximos días" width="480">
+
+*Capturas con datos ficticios.*
+
+Es una extensión de GNOME Shell que no habla con Google ni con ningún servidor: lee los calendarios que GNOME ya sincroniza desde **Cuentas en línea**. No hay tokens, OAuth ni configuración.
 
 ## Qué hace
 
-- **Barra superior:** título de la próxima reunión y cuenta atrás (`Reunión de equipo en 52 min`, `… en 1 d 19 h`). Los títulos se cortan a 28 caracteres.
-- **Al empezar una reunión:** durante los primeros 5 minutos la barra muestra `Unirse - …` y el clic abre la llamada directamente. Después de ese clic vuelve a abrir el menú (`Ahora - …`).
-- **Menú:** la próxima reunión arriba con «Unirse a la reunión» y debajo las de los próximos 7 días agrupadas por día (máximo 12), cada una con el color de su calendario. Clic en una reunión: abre la llamada. Botón de la derecha: copia el enlace.
-- **Enlaces reconocidos:** Zoom, Google Meet, Teams, Webex y Whereby. Se buscan en la URL del evento, la ubicación y la descripción, en ese orden (y en el campo de conferencia de Google como último recurso).
-- **Filtros:** oculta los eventos de todo el día, los cancelados y los que has rechazado. Si la misma invitación llega por dos cuentas, sale una sola vez.
+- **Barra superior:** el título de la próxima reunión y cuánto falta: `Daily en 52 min`, `Revisión en 1 h 8 min`, `Formación en 2 d 1 h`. Los títulos largos se cortan a 28 caracteres.
+- **Unirse en un clic:** durante los primeros 5 minutos de una reunión con enlace, la barra muestra `Unirse - …` y el clic abre la llamada directamente. Después vuelve a abrir el menú (`Ahora - …`).
+- **Menú:** la próxima reunión arriba, con «Unirse a la reunión», y debajo las de los próximos 7 días agrupadas por día (máximo 12). Cada reunión lleva el color de su calendario. Un clic en ella abre la llamada y el botón de la derecha copia el enlace.
+- **Enlaces reconocidos:** Zoom, Google Meet, Microsoft Teams, Webex y Whereby. Se buscan en la URL del evento, la ubicación y la descripción, en ese orden.
+- **Filtros:** fuera los eventos de todo el día, los cancelados y los que has rechazado. Si la misma invitación llega por dos cuentas, sale una sola vez.
 
 ## Requisitos
 
-- GNOME Shell 45 o posterior (probada en GNOME Shell 50 sobre Fedora 44, Wayland).
-- `gjs` y Evolution Data Server, que vienen con GNOME en Fedora.
-- Tu cuenta en **Configuración → Cuentas en línea** con «Calendario» activado. Admite varias.
+- **GNOME Shell 45 a 50.** Probada en GNOME Shell 50 (Fedora 44, Wayland).
+- **`gjs` y Evolution Data Server con su introspección.** En Fedora vienen con GNOME. En Debian y Ubuntu puede hacer falta `sudo apt install gjs gir1.2-ecal-2.0 gir1.2-edataserver-1.2`.
+- **Tu cuenta en Configuración → Cuentas en línea, con «Calendario» activado.** Admite varias cuentas.
 
 ## Instalación
 
 ```sh
+gh repo clone devck-fkpi/proxima-gnome
+cd proxima-gnome
 ./install.sh --enable
 ```
 
-Copia la extensión a `~/.local/share/gnome-shell/extensions/proxima@fitness-kpi.com`, comprueba que el helper llega a tus calendarios (sin mostrar ninguna reunión) y la deja activada para el próximo inicio de sesión.
+Después, **cierra sesión y vuelve a entrar una vez.** En Wayland, GNOME Shell solo descubre extensiones nuevas al iniciar sesión. Mientras tanto, la sesión en marcha no la carga ni se ve afectada.
 
-**En Wayland hay que cerrar sesión y volver a entrar una vez:** GNOME Shell solo descubre extensiones nuevas al arrancar y en Wayland no se puede reiniciar sin cerrar la sesión. Mientras tanto, la sesión en marcha no la carga ni le afecta.
-
-Sin `--enable`, solo copia los ficheros. Después de volver a entrar, se activa con:
+`install.sh` copia la extensión a `~/.local/share/gnome-shell/extensions/proxima@fitness-kpi.com` y comprueba que llega a tus calendarios, sin mostrar ninguna reunión. Con `--enable` la deja activada para el próximo inicio de sesión. Si la instalas sin `--enable`, actívala al volver a entrar:
 
 ```sh
 gnome-extensions enable proxima@fitness-kpi.com
 ```
 
-Para actualizar, vuelve a ejecutar `./install.sh` y cierra sesión otra vez (la shell guarda en memoria el código de la versión que cargó).
+## Actualización
+
+```sh
+git pull
+./install.sh
+```
+
+La activación se conserva. GNOME Shell mantiene en memoria el código que cargó al iniciar sesión, así que la versión nueva entra en funcionamiento al cerrar sesión y volver a entrar.
 
 ## Desinstalación
 
@@ -47,51 +58,58 @@ gnome-extensions disable proxima@fitness-kpi.com
 rm -rf ~/.local/share/gnome-shell/extensions/proxima@fitness-kpi.com
 ```
 
-`disable` la quita de la barra al momento. Los ficheros se pueden borrar sin cerrar sesión.
+`disable` la quita de la barra al momento, sin cerrar sesión.
 
-## A tener en cuenta
+## Cómo funciona
 
-- **«Sin reuniones» con una cuenta recién añadida:** Evolution Data Server sincroniza cada cierto tiempo. Abre Calendario de GNOME una vez para forzarlo. Proxima ve lo mismo que ve el calendario de la barra superior.
-- **Qué calendarios se leen:** los que están activados y marcados en Calendario de GNOME (o Evolution). Los calendarios compartidos de Google se activan en `calendar.google.com/calendar/syncselect`.
-- **Rechazos:** se reconocen comparando tu respuesta con el correo de la cuenta del calendario. En calendarios locales (sin cuenta) no se puede saber y no se filtran.
-- **Refresco:** la cuenta atrás se recalcula cada 30 s; los calendarios se releen cada 5 minutos y al abrir el menú si los datos tienen más de 30 s.
-- **Registro:** `journalctl --user -b -g Proxima`.
+```
+gnome-shell ── extension.js ──(subproceso)──> gjs helper/proxima-helper.js ──> Evolution Data Server
+                 barra y menú  <──── JSON ────  lee, filtra y ordena              (Cuentas en línea)
+```
 
-## De dónde salen los datos
+La extensión lanza cada 5 minutos, y al abrir el menú si los datos tienen más de 30 s, un **helper** en gjs. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos de los próximos 7 días, aplica los filtros y devuelve un JSON. La cuenta atrás se recalcula cada 30 s sin volver a leer nada.
 
-Antes de escribir nada se miró qué da cada fuente en GNOME 50:
+libecal nunca se carga dentro de gnome-shell. En Wayland, si gnome-shell falla, se cae la sesión entera; si EDS se cuelga o libecal falla, solo cae el helper. La extensión lo lanza sin bloquear, lo mata si tarda más de 45 s y lo cancela al desactivarse.
 
-- **`org.gnome.Shell.CalendarServer`** (lo que usa el calendario de la barra superior) solo emite `(id, título, inicio, fin, a{sv})` y el diccionario va vacío: no hay ubicación, descripción, asistentes, estado ni color, así que no se puede sacar el enlace ni filtrar cancelados o rechazados. Además su `SetTimeRange` es estado compartido con el calendario de la propia shell: cambiarlo desde una extensión le movería el rango a ese calendario.
-- **Evolution Data Server con libecal** tiene todo: URL, ubicación, descripción, `X-GOOGLE-CONFERENCE`, `STATUS`, asistentes con su `PARTSTAT`, el correo de la cuenta (`cal-email-address`) y el color del calendario.
+### Por qué no `org.gnome.Shell.CalendarServer`
 
-Por eso Proxima usa un **helper** (`extension/helper/proxima-helper.js`) que la extensión lanza como subproceso con `gjs -m`. El helper abre los calendarios activos con ECal, expande los eventos periódicos de los próximos 7 días, aplica los filtros y escribe un JSON por stdout. libecal nunca se carga dentro de gnome-shell: si EDS se cuelga o libecal falla, cae el helper y no la sesión. La extensión lo lanza de forma asíncrona, lo mata si tarda más de 45 s y lo cancela en `disable()`.
+Es lo que usa el calendario de la barra superior, pero no basta:
 
-Se eligió gjs y no python3 para que el helper use el mismo módulo de lógica (`extension/lib/logic.js`) que la extensión y los tests. Cada lectura cuesta unos 0,15 s de CPU y unos 50 MB de memoria durante ese rato.
+- Solo da identificador, título, inicio y fin. No hay ubicación ni descripción (de ahí salen los enlaces), ni asistentes, estado o color, así que no se pueden filtrar los cancelados ni los rechazados.
+- Su rango de fechas (`SetTimeRange`) es compartido con el calendario de la propia shell: cambiarlo desde una extensión le movería el rango a ese calendario.
 
-Dos detalles del helper que conviene no tocar:
+Evolution Data Server sí tiene todo: URL, ubicación, descripción, estado, tu respuesta a cada invitación, el correo de cada cuenta y el color de cada calendario.
 
-- Al terminar libera el `ESourceRegistry` a mano y vacía el bucle principal. Si no, gjs recoge basura al salir, `source_registry_dispose` itera el bucle durante ese GC y el proceso muere con SIGSEGV.
-- `STATUS` y `PARTSTAT` se leen como texto. Los getters tipados (`get_status()`) lanzan excepción en gjs cuando la propiedad no existe, y una excepción dentro del callback de `generate_instances_sync` corta la lectura del calendario entero sin avisar.
+## Solución de problemas
 
-## Diferencias con el original
+**No aparece en la barra después de instalarla.** Hay que cerrar sesión y volver a entrar una vez; en Wayland no hay otra forma de que GNOME Shell la descubra. Comprueba después que está activada con `gnome-extensions info proxima@fitness-kpi.com` y que las extensiones de usuario no están desactivadas en la app Extensiones.
 
-- No hay «Salir»: una extensión se quita con `gnome-extensions disable`. En su lugar, «Abrir Calendario» si está instalado.
-- Si una invitación repetida entre cuentas está rechazada en alguna, se ocultan todas las copias (el original dependía de cuál llegaba primero).
-- Al copiar un enlace aparece un aviso «Enlace copiado».
-- Un evento sin título se muestra como «Sin título».
+**Pone «Sin reuniones» y sí tengo.**
+- Comprueba que tu cuenta tiene «Calendario» activado en Configuración → Cuentas en línea.
+- Si acabas de añadir la cuenta, abre Calendario de GNOME una vez para que Evolution Data Server sincronice. Proxima ve lo mismo que ve Calendario.
+- Solo se leen los calendarios marcados en Calendario de GNOME (o Evolution).
+- Para ver qué lee el helper: `gjs -m ~/.local/share/gnome-shell/extensions/proxima@fitness-kpi.com/helper/proxima-helper.js`.
+
+**No salen los calendarios compartidos de Google.** Google solo sincroniza los que están activados en [calendar.google.com/calendar/syncselect](https://calendar.google.com/calendar/syncselect). Actívalos ahí y espera a la siguiente sincronización.
+
+**Sale una reunión que he rechazado.** El rechazo se reconoce comparando tu respuesta con el correo de la cuenta del calendario. En calendarios locales, sin cuenta, no se puede saber.
+
+**Pone «Calendario no disponible».** El helper no ha podido leer Evolution Data Server. El motivo aparece en el menú y en el registro: `journalctl --user -b -g Proxima`.
+
+**He actualizado y no veo los cambios.** Cierra sesión y vuelve a entrar: la shell sigue usando el código de la versión que cargó.
 
 ## Desarrollo
 
 ```
 extension/
-  extension.js          indicador, menú y gestión del helper
-  lib/logic.js          lógica pura: enlaces, cuenta atrás, truncado, filtros, deduplicado
-  helper/proxima-helper.js
+  extension.js              indicador, menú y gestión del helper
+  lib/logic.js              lógica pura: enlaces, cuenta atrás, truncado, filtros, deduplicado
+  helper/proxima-helper.js  lee Evolution Data Server y devuelve JSON
   metadata.json, stylesheet.css
 tests/
-  logic.test.js         tests de la lógica pura
-  fixtures/events.json  reuniones ficticias para PROXIMA_FIXTURE
-  nested/               shell aislada para probar la extensión
+  logic.test.js             tests de la lógica pura
+  fixtures/events.json      reuniones ficticias
+  nested/                   shell aislada para probar la extensión
 install.sh
 ```
 
@@ -101,30 +119,37 @@ install.sh
 gjs -m tests/logic.test.js
 ```
 
-No necesitan GNOME Shell. Cubren la detección de enlaces, la cuenta atrás, el truncado, los filtros, el deduplicado, el texto de la barra y la agrupación por días.
+No necesitan GNOME Shell. Cubren la detección de enlaces, la cuenta atrás, el truncado, los filtros, el deduplicado, el texto de la barra y la agrupación por días. Se ejecutan en GitHub Actions en cada push a `main` y en cada pull request.
 
 ### Helper a mano
 
 ```sh
-gjs -m extension/helper/proxima-helper.js                                        # tus calendarios
-PROXIMA_FIXTURE=tests/fixtures/events.json gjs -m extension/helper/proxima-helper.js   # datos ficticios
+gjs -m extension/helper/proxima-helper.js                                              # tus calendarios
+PROXIMA_FIXTURE=tests/fixtures/events.json gjs -m extension/helper/proxima-helper.js   # reuniones ficticias
 ```
 
-### Probar la extensión sin tocar tu sesión
+Dos detalles del helper que conviene no tocar:
 
-En Wayland, si gnome-shell peta, se cae la sesión entera. Para probar cambios hay una shell headless aislada:
+- Al terminar libera el registro de fuentes de EDS a mano. Si no, gjs muere con SIGSEGV al recoger basura al salir.
+- El estado del evento y la respuesta a la invitación se leen como texto. Los getters tipados de libical lanzan una excepción si la propiedad no existe, y una excepción dentro de `generate_instances_sync` corta la lectura del calendario entero sin avisar.
+
+### Probar la extensión sin tocar tu sesión
 
 ```sh
 tests/nested/run-nested.sh /tmp/proxima-nested
 ```
 
-Tiene su propio bus D-Bus, HOME, dconf y `XDG_RUNTIME_DIR`, usa los eventos ficticios de `tests/fixtures/events.json` y un modo de sesión `proxima-test` que hereda de «user» pero sin componentes (sin agente de polkit, de red ni automontaje), que son los que hablarían con el bus de sistema. Las URLs que abriría la extensión se apuntan en `/tmp/proxima-nested/opened-urls.txt` en vez de abrir un navegador, y el registro queda en `/tmp/proxima-nested/shell.log`. Con otra terminal:
+Lanza una GNOME Shell headless con su propio bus D-Bus, HOME, dconf y `XDG_RUNTIME_DIR`, las reuniones ficticias de `tests/fixtures/events.json` y un modo de sesión `proxima-test` sin agentes de polkit ni de red ni automontaje. Las URLs que abriría la extensión se apuntan en `/tmp/proxima-nested/opened-urls.txt` en vez de abrir el navegador, y el registro queda en `/tmp/proxima-nested/shell.log`. Desde otra terminal:
 
 ```sh
-tests/nested/drive.sh /tmp/proxima-nested info                 # estado de la extensión
+tests/nested/drive.sh /tmp/proxima-nested info               # estado de la extensión
 tests/nested/drive.sh /tmp/proxima-nested screenshot menu.png
-tests/nested/drive.sh /tmp/proxima-nested click 1000 16        # clic real en esas coordenadas
+tests/nested/drive.sh /tmp/proxima-nested click 1000 16      # clic real en esas coordenadas
 tests/nested/drive.sh /tmp/proxima-nested eval 'Main.panel.statusArea["proxima@fitness-kpi.com"]._label.text'
 ```
 
-Se para matando su gnome-shell: `pkill -f '^gnome-shell --headless --no-x11 --mode=proxima-test'`. No hace falta `mutter-devkit` (en esta máquina no está instalado, así que `gnome-shell --devkit` no se ha probado).
+Se para con `pkill -f '^gnome-shell --headless --no-x11 --mode=proxima-test'`.
+
+## Créditos
+
+Inspirado en [Proxima](https://github.com/fitnesskpi/proxima), la app de barra de menús de macOS de fitnesskpi.
