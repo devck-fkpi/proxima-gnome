@@ -1,0 +1,166 @@
+// Helper de Proxima: lee los calendarios de Evolution Data Server (los de Cuentas en línea)
+// y escribe por stdout un JSON con las reuniones de los próximos 7 días ya filtradas.
+//
+// Corre como subproceso de la extensión para no cargar libecal dentro de gnome-shell:
+// si EDS se cuelga o libecal falla, cae este proceso, no la sesión.
+//
+//   gjs -m proxima-helper.js
+//
+// Variables de entorno:
+//   PROXIMA_FIXTURE=fichero.json  usa eventos de prueba en vez de EDS (ver tests/fixtures).
+import GLib from 'gi://GLib';
+import System from 'system';
+
+import {selectEvents} from '../lib/logic.js';
+
+const CONNECT_WAIT_SECS = 5;
+
+function out(obj) {
+    print(JSON.stringify(obj));
+}
+
+/** Eventos de prueba con horas relativas a ahora (`offsetMin`, `durationMin`). */
+function fixtureEvents(path, now) {
+    const [, bytes] = GLib.file_get_contents(path);
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    return data.events.map(e => ({
+        attendees: [],
+        selfEmails: [],
+        texts: [],
+        ...e,
+        start: now + Math.round(e.offsetMin * 60),
+        end: now + Math.round((e.offsetMin + (e.durationMin ?? 30)) * 60),
+    }));
+}
+
+async function edsEvents(now, until) {
+    // Imports dinámicos: con PROXIMA_FIXTURE no hace falta EDS instalado.
+    const {default: EDataServer} = await import('gi://EDataServer?version=1.2');
+    const {default: ECal} = await import('gi://ECal?version=2.0');
+    const {default: ICalGLib} = await import('gi://ICalGLib?version=3.0');
+
+    const registry = EDataServer.SourceRegistry.new_sync(null);
+    const clients = [];
+    const raw = [];
+    let failedSources = 0;
+    let badEvents = 0;
+    const tz = ECal.util_get_system_timezone();
+
+    const toUnix = t => t.as_timet_with_zone(t.get_timezone() ?? tz);
+    // Valores enumerados leídos como texto: los getters tipados (get_status(), get_partstat())
+    // lanzan excepción en gjs cuando la propiedad no existe.
+    const partstat = prop => {
+        const p = prop.get_first_parameter(ICalGLib.ParameterKind.PARTSTAT_PARAMETER);
+        return p ? p.as_ical_string().split('=').pop().trim().toUpperCase() : '';
+    };
+    const props = (comp, kind) => {
+        const list = [];
+        for (let p = comp.get_first_property(kind); p; p = comp.get_next_property(kind))
+            list.push(p);
+        return list;
+    };
+    const instance = (comp, start, end) => {
+        const status = comp.get_first_property(ICalGLib.PropertyKind.STATUS_PROPERTY);
+        const url = comp.get_first_property(ICalGLib.PropertyKind.URL_PROPERTY);
+        const texts = [url?.get_value_as_string(), comp.get_location(), comp.get_description()];
+        // Google guarda aquí el enlace de Meet; normalmente también va en la descripción.
+        for (const p of props(comp, ICalGLib.PropertyKind.X_PROPERTY)) {
+            if (p.get_x_name() === 'X-GOOGLE-CONFERENCE')
+                texts.push(p.get_x());
+        }
+        return {
+            uid: comp.get_uid() ?? '',
+            title: comp.get_summary() ?? '',
+            start: toUnix(start),
+            end: toUnix(end),
+            allDay: start.is_date(),
+            cancelled: (status?.get_value_as_string() ?? '').trim().toUpperCase() === 'CANCELLED',
+            attendees: props(comp, ICalGLib.PropertyKind.ATTENDEE_PROPERTY)
+                .map(p => ({email: p.get_attendee() ?? '', partstat: partstat(p)})),
+            texts,
+        };
+    };
+
+    try {
+        for (const source of registry.list_sources(EDataServer.SOURCE_EXTENSION_CALENDAR)) {
+            const cal = source.get_extension(EDataServer.SOURCE_EXTENSION_CALENDAR);
+            // Solo los calendarios activos y marcados, como el calendario de la propia shell.
+            if (!registry.check_enabled(source) || !cal.get_selected())
+                continue;
+
+            let client;
+            try {
+                client = ECal.Client.connect_sync(source, ECal.ClientSourceType.EVENTS,
+                    CONNECT_WAIT_SECS, null);
+            } catch (e) {
+                failedSources++;
+                printerr(`proxima-helper: no se pudo abrir un calendario: ${e.message}`);
+                continue;
+            }
+            clients.push(client);
+            if (tz)
+                client.set_default_timezone(tz);
+
+            const selfEmails = [];
+            try {
+                const [ok, email] = client.get_backend_property_sync('cal-email-address', null);
+                if (ok && email)
+                    selfEmails.push(...email.split(','));
+            } catch {
+                // Calendarios locales o de cumpleaños: no tienen correo de cuenta.
+            }
+            const color = cal.get_color();
+
+            try {
+                client.generate_instances_sync(now, until, null, (comp, start, end) => {
+                    // Una excepción aquí cortaría la generación en silencio: se salta solo
+                    // ese evento y se sigue.
+                    try {
+                        raw.push({...instance(comp, start, end), selfEmails, color});
+                    } catch (e) {
+                        badEvents++;
+                        printerr(`proxima-helper: evento ilegible: ${e.message}`);
+                    }
+                    return true;
+                });
+            } catch (e) {
+                failedSources++;
+                printerr(`proxima-helper: no se pudieron leer eventos: ${e.message}`);
+            }
+        }
+    } finally {
+        // Liberar el registro antes de que gjs recoja basura al salir: si no,
+        // source_registry_dispose itera el bucle principal durante el GC final y gjs muere
+        // con SIGSEGV. Los clientes no se liberan a mano: run_dispose() en un ECal.Client
+        // con señales pendientes también revienta. Se sueltan solos al salir.
+        registry.run_dispose();
+        const ctx = GLib.MainContext.default();
+        while (ctx.iteration(false))
+            ;
+    }
+    return {raw, failedSources, badEvents};
+}
+
+async function main() {
+    const now = Math.floor(Date.now() / 1000);
+    // Margen de 1 h hacia atrás para no perder reuniones en curso; selectEvents descarta
+    // las que ya han terminado.
+    const from = now - 3600;
+    const until = now + 7 * 86400;
+    const fixture = GLib.getenv('PROXIMA_FIXTURE');
+
+    let raw, failedSources = 0, badEvents = 0;
+    if (fixture)
+        raw = fixtureEvents(fixture, now);
+    else
+        ({raw, failedSources, badEvents} = await edsEvents(from, until));
+
+    out({ok: true, now, failedSources, badEvents, events: selectEvents(raw, now)});
+}
+
+try {
+    await main();
+} catch (e) {
+    out({ok: false, error: String(e?.message ?? e)});
+    System.exit(1);
+}

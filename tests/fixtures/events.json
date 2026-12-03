@@ -1,0 +1,83 @@
+{
+  "_comment": "Eventos ficticios para PROXIMA_FIXTURE. offsetMin y durationMin son relativos a ahora.",
+  "events": [
+    {
+      "uid": "demo-daily",
+      "title": "Daily del equipo de producto",
+      "offsetMin": -2,
+      "durationMin": 15,
+      "texts": [null, null, "Únete con Google Meet: https://meet.google.com/abc-defg-hij"],
+      "color": "#16a765"
+    },
+    {
+      "uid": "demo-ya-empezada",
+      "title": "Revisión que empezó hace rato",
+      "offsetMin": -40,
+      "durationMin": 60,
+      "color": "#9fe1e7"
+    },
+    {
+      "uid": "demo-planning",
+      "title": "Planificación del sprint y revisión de objetivos trimestrales",
+      "offsetMin": 52,
+      "durationMin": 60,
+      "texts": [null, "https://acme.zoom.us/j/123456789?pwd=abc&amp;uname=x"],
+      "color": "#62a0ea"
+    },
+    {
+      "uid": "demo-cliente",
+      "title": "Llamada con cliente",
+      "offsetMin": 150,
+      "texts": ["https://teams.microsoft.com/l/meetup-join/19%3ameeting_demo"],
+      "color": "#ffbe6f"
+    },
+    {
+      "uid": "demo-rechazada",
+      "title": "Reunión rechazada (no debe salir)",
+      "offsetMin": 200,
+      "attendees": [{"email": "mailto:yo@example.com", "partstat": "DECLINED"}],
+      "selfEmails": ["yo@example.com"],
+      "color": "#ff0000"
+    },
+    {
+      "uid": "demo-cancelada",
+      "title": "Reunión cancelada (no debe salir)",
+      "offsetMin": 210,
+      "cancelled": true
+    },
+    {
+      "uid": "demo-dia",
+      "title": "Festivo (no debe salir)",
+      "offsetMin": 300,
+      "allDay": true
+    },
+    {
+      "uid": "demo-1a1",
+      "title": "1:1 semanal",
+      "offsetMin": 1500,
+      "texts": [null, "Sala Norte", "https://whereby.com/proxima-demo"],
+      "color": "#16a765"
+    },
+    {
+      "uid": "demo-1a1",
+      "title": "1:1 semanal (copia en otra cuenta, no debe salir)",
+      "offsetMin": 1500,
+      "color": "#ff0000"
+    },
+    {
+      "uid": "demo-sin-enlace",
+      "title": "Comida de equipo",
+      "offsetMin": 1600,
+      "durationMin": 90,
+      "texts": [null, "Restaurante"],
+      "color": "#9fe1e7"
+    },
+    {
+      "uid": "demo-webex",
+      "title": "Formación externa",
+      "offsetMin": 4400,
+      "texts": [null, null, "<a href=\"https://acme.webex.com/meet/formacion\">Entrar</a>"],
+      "color": "#62a0ea"
+    }
+  ]
+}
