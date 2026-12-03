@@ -1,0 +1,6 @@
+{
+  "uuid": "harness@proxima.test",
+  "name": "Arnés de pruebas de Proxima",
+  "description": "Solo para la shell anidada de tests/nested: activa el modo inseguro para poder usar Eval y Screenshot por D-Bus.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"]
+}
