@@ -24,7 +24,8 @@ Es una extensión de GNOME Shell que no habla con Google ni con ningún servidor
   | Empieza ya | primeros 5 min, si tiene enlace | pastilla azul `Unirse · Planificación`: el clic abre la llamada |
   | En curso | durante la reunión | `Planificación · quedan 18 min` y una línea fina de progreso |
   | Seguidas | últimos 10 min, si otra empieza justo al acabar | `Termina 17:30 → Daily`, en ámbar |
-  | Día libre | no quedan reuniones hoy | `Sin reuniones hoy`, apagado |
+  | Día libre | no quedan reuniones hoy | `Sin reuniones hoy`, apagado (o fuera de la barra, en Ajustes) |
+  | Compacto | formato «Compacto» en Ajustes | solo el icono y el tiempo: `25 min` |
 
   La cuenta atrás va al minuto, en el mismo instante en que cambia el reloj de la barra. Tras unirse desde la barra, el clic vuelve a abrir el menú.
 - **Menú:**
@@ -35,6 +36,24 @@ Es una extensión de GNOME Shell que no habla con Google ni con ningún servidor
 - **Enlaces reconocidos:** Zoom, Google Meet, Microsoft Teams, Webex y Whereby. Se buscan en la URL del evento, la ubicación y la descripción, en ese orden. El nombre del servicio sale del enlace; no se usan logos.
 - **Asistentes:** sin salas ni recursos, sin quienes han rechazado y sin repetidos. Iniciales como en GNOME: primera letra del nombre y del apellido, o del correo si no hay nombre.
 - **Filtros:** fuera los eventos de todo el día, los cancelados y los que has rechazado. Si la misma invitación llega por dos cuentas, sale una sola vez.
+- **Avisos:** una notificación de GNOME 1 minuto antes de empezar (o 2, 5 o 10), con «Unirse» y «Recordar en 2 min». Si una reunión tiene otra justo detrás, otra 5 minutos antes de acabar con «Unirse a la siguiente».
+- **Atajo:** <kbd>Super</kbd>+<kbd>J</kbd> abre la llamada de la reunión en curso o de la siguiente, estés donde estés. Si estás a punto de acabar una con otra justo detrás, la de detrás.
+- **No molestar en reuniones** (desactivado de serie): activa No molestar de GNOME al empezar una reunión y lo deja como estaba al acabar. Mientras está puesto, los avisos de Proxima se siguen viendo.
+
+## Ajustes
+
+Desde la app Extensiones o con el engranaje del menú. Los valores de serie dejan Proxima como sin ajustes.
+
+| Ajuste | De serie |
+| --- | --- |
+| Formato de la barra: Automático (los estados de arriba), Compacto (icono y tiempo) o Completo (título y cuenta atrás siempre) | Automático |
+| Mostrar cuando no hay reuniones | sí |
+| Menú translúcido | sí |
+| Avisar antes de empezar | 1 minuto |
+| Avisar si hay otra justo detrás | sí |
+| No molestar durante las reuniones | no |
+| Calendarios visibles (apagar uno solo lo oculta en Proxima, no en Calendario de GNOME) | todos |
+| Atajo para unirse | <kbd>Super</kbd>+<kbd>J</kbd> |
 
 ## Requisitos
 
@@ -74,7 +93,11 @@ gnome-extensions disable proxima@fitness-kpi.com
 rm -rf ~/.local/share/gnome-shell/extensions/proxima@fitness-kpi.com
 ```
 
-`disable` la quita de la barra al momento, sin cerrar sesión.
+`disable` la quita de la barra al momento, sin cerrar sesión, y deja No molestar como estaba. Para borrar también los ajustes:
+
+```sh
+dconf reset -f /org/gnome/shell/extensions/proxima/
+```
 
 ## Cómo funciona
 
@@ -112,16 +135,22 @@ Evolution Data Server sí tiene todo: URL, ubicación, descripción, estado, tu 
 
 **Pone «Calendario no disponible».** El helper no ha podido leer Evolution Data Server. El motivo aparece en el menú y en el registro: `journalctl --user -b -g Proxima`.
 
+**Se ha quedado No molestar puesto.** No debería: Proxima apunta el valor anterior en `~/.local/state/proxima-gnome/dnd-previous-banners` antes de activarlo y lo restaura al acabar la reunión, al desactivar la opción o la extensión, y al volver a cargarla si la shell se cayó a media reunión. Si aun así pasa, quítalo en el menú del reloj o con `gsettings set org.gnome.desktop.notifications show-banners true`, y avísanos.
+
+**El atajo no hace nada.** Comprueba que <kbd>Super</kbd>+<kbd>J</kbd> no está asignado a otra cosa en Configuración → Teclado → Atajos de teclado, o cámbialo en los ajustes de Proxima. Si no hay ninguna reunión con enlace en curso ni más tarde, enseña «Ninguna reunión con enlace».
+
 **He actualizado y no veo los cambios.** Cierra sesión y vuelve a entrar: la shell sigue usando el código de la versión que cargó.
 
 ## Desarrollo
 
 ```
 extension/
-  extension.js              indicador, menú y gestión del helper
+  extension.js              indicador, menú, avisos, atajo, No molestar y gestión del helper
+  prefs.js                  ventana de ajustes (Adw)
+  schemas/                  esquema de GSettings (install.sh lo compila en el destino)
   lib/logic.js              lógica pura: estados de la barra, seguidas, línea del día, tiempo libre,
                             iniciales, enlaces, cuenta atrás, filtros y deduplicado
-  helper/proxima-helper.js  lee Evolution Data Server y devuelve JSON
+  helper/proxima-helper.js  lee Evolution Data Server y devuelve JSON (--hide UID, --sources)
   metadata.json, stylesheet.css
 tests/
   logic.test.js             tests de la lógica pura
