@@ -417,3 +417,10 @@
 .proxima-light .proxima-link-button {
   color: #1d1f24;
 }
+
+/* El engranaje del pie va plano, como un enlace. */
+.proxima-foot-row .proxima-icon-button {
+  width: 36px;
+  height: 32px;
+  background-color: transparent;
+}
