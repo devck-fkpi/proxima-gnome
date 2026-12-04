@@ -44,6 +44,8 @@ Es una extensión de GNOME Shell que no habla con Google ni con ningún servidor
 
 Desde la app Extensiones o con el engranaje del menú. Los valores de serie dejan Proxima como sin ajustes.
 
+<img src="docs/ajustes.png" alt="Ventana de ajustes de Proxima" width="440">
+
 | Ajuste | De serie |
 | --- | --- |
 | Formato de la barra: Automático (los estados de arriba), Compacto (icono y tiempo) o Completo (título y cuenta atrás siempre) | Automático |
