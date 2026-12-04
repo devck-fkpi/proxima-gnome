@@ -6,17 +6,21 @@ import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import GnomeDesktop from 'gi://GnomeDesktop';
+import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    avatarRow, barState, cardLabel, dayOffset, dayTimeline, groupByDay, hhmm, isFollowing, timeRange, truncate,
+    avatarRow, barState, cardLabel, dayOffset, dayTimeline, dndAction, dueReminders, followUpText, groupByDay,
+    hhmm, inMeeting, isFollowing, reminderKey, reminderText, timeRange, truncate, SNOOZE_MIN,
 } from './lib/logic.js';
 
 /** Cada cuánto se vuelven a leer los calendarios. */
@@ -29,6 +33,39 @@ const HELPER_TIMEOUT_SECS = 45;
 const CARD_TITLE_MAX = 90;
 
 const CALENDAR_APP = 'org.gnome.Calendar.desktop';
+/** Nombre del atajo: es también la clave de los ajustes. */
+const SHORTCUT_KEY = 'join-shortcut';
+const SCHEMA_ID = 'org.gnome.shell.extensions.proxima';
+/**
+ * Mientras Proxima tiene puesto No molestar, aquí se guarda el valor anterior de show-banners.
+ * Es un fichero y no memoria para que, si la shell se cae a media reunión, se restaure al
+ * volver a cargar la extensión.
+ */
+const DND_STATE_FILE = GLib.build_filenamev([GLib.get_user_state_dir(), 'proxima-gnome', 'dnd-previous-banners']);
+
+// Las notificaciones cambiaron de API en GNOME 46 (parámetros en un objeto).
+const SHELL_MAJOR = parseInt(Config.PACKAGE_VERSION, 10);
+
+function newSource() {
+    if (SHELL_MAJOR >= 46)
+        return new MessageTray.Source({title: 'Proxima', iconName: 'x-office-calendar-symbolic'});
+    return new MessageTray.Source('Proxima', 'x-office-calendar-symbolic');
+}
+
+function newNotification(source, {title, body, iconName, urgency}) {
+    if (SHELL_MAJOR >= 46)
+        return new MessageTray.Notification({source, title, body, iconName, urgency});
+    const n = new MessageTray.Notification(source, title, body, {gicon: Gio.ThemedIcon.new(iconName)});
+    n.setUrgency(urgency);
+    return n;
+}
+
+function showNotification(source, notification) {
+    if (SHELL_MAJOR >= 46)
+        source.addNotification(notification);
+    else
+        source.showNotification(notification);
+}
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
@@ -152,9 +189,11 @@ const BAR_STYLES = ['proxima-quiet', 'proxima-amber', 'proxima-join', 'proxima-m
 
 const ProximaIndicator = GObject.registerClass(
 class ProximaIndicator extends PanelMenu.Button {
-    _init(extension) {
+    _init(extension, settings) {
         super._init(0.5, 'Proxima');
 
+        this._extension = extension;
+        this._settings = settings;
         this._helperPath = GLib.build_filenamev([extension.path, 'helper', 'proxima-helper.js']);
         this._events = [];
         this._loaded = false;
@@ -168,9 +207,34 @@ class ProximaIndicator extends PanelMenu.Button {
         this._cancellable = null;
         this._watchdogId = 0;
         this._live = null;
+        this._hidden = 0;
         // Formato de la barra: 'auto', 'compact' o 'full'.
-        this._format = 'auto';
-        this._translucent = true;
+        this._format = settings.get_string('panel-format');
+        this._translucent = settings.get_boolean('translucent-menu');
+        // Avisos ya dados: viven en la extensión para no repetirlos al bloquear y desbloquear.
+        this._sent = extension.sentReminders;
+        this._snoozed = new Map();
+        this._source = null;
+        this._notifications = new Gio.Settings({schema_id: 'org.gnome.desktop.notifications'});
+        this._settingsIds = [
+            settings.connect('changed::panel-format', () => {
+                this._format = settings.get_string('panel-format');
+                this._update();
+            }),
+            settings.connect('changed::show-when-empty', () => this._update()),
+            settings.connect('changed::translucent-menu', () => {
+                this._translucent = settings.get_boolean('translucent-menu');
+                this._applyTheme();
+            }),
+            settings.connect('changed::hidden-calendars', () => {
+                this._stopHelper();
+                this._fetch();
+            }),
+            settings.connect('changed::dnd-during-meetings', () => this._syncDnd(nowSecs())),
+        ];
+        // Si la shell se cerró o se cayó con No molestar puesto por Proxima, se quita ya;
+        // si hay una reunión en curso, se vuelve a poner al llegar los datos.
+        this._restoreDnd();
 
         this.add_style_class_name('proxima-button');
         this._buildBar();
@@ -245,6 +309,15 @@ class ProximaIndicator extends PanelMenu.Button {
     }
 
     _onDestroy() {
+        for (const id of this._settingsIds)
+            this._settings.disconnect(id);
+        this._settingsIds = [];
+        this._restoreDnd();
+        this._snoozed.clear();
+        this._source?.destroy();
+        this._source = null;
+        this._notifications = null;
+        this._settings = null;
         if (this._clockId) {
             this._clock.disconnect(this._clockId);
             this._clockId = 0;
@@ -283,7 +356,8 @@ class ProximaIndicator extends PanelMenu.Button {
         let proc;
         try {
             const gjs = GLib.find_program_in_path('gjs') ?? '/usr/bin/gjs';
-            proc = Gio.Subprocess.new([gjs, '-m', this._helperPath],
+            const hide = this._settings.get_strv('hidden-calendars').flatMap(id => ['--hide', id]);
+            proc = Gio.Subprocess.new([gjs, '-m', this._helperPath, ...hide],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
         } catch (e) {
             this._setError(`No se pudo lanzar el helper: ${e.message}`);
@@ -342,6 +416,13 @@ class ProximaIndicator extends PanelMenu.Button {
         this._events = data.events;
         this._failedSources = data.failedSources ?? 0;
         this._calendars = data.calendars ?? -1;
+        this._hidden = data.hidden ?? 0;
+        // Fuera los avisos ya dados de reuniones que ya no están.
+        const live = new Set(data.events.flatMap(e => [reminderKey('start', e), reminderKey('followup', e)]));
+        for (const key of this._sent) {
+            if (!live.has(key))
+                this._sent.delete(key);
+        }
         this._loaded = true;
         this._error = null;
         this._update({menu: false});
@@ -392,8 +473,152 @@ class ProximaIndicator extends PanelMenu.Button {
         const state = this._state(now);
         this._setBar(state);
         this._join = state.join;
-        if (menu && this.menu.isOpen)
+        // «Mostrar cuando no hay reuniones» apagado: fuera de la barra en el día libre.
+        this.visible = state.kind !== 'free' || this._settings.get_boolean('show-when-empty');
+        if (!this.visible && this.menu.isOpen)
+            this.menu.close();
+        else if (menu && this.menu.isOpen)
             this._refreshMenu(now);
+        this._checkReminders(now);
+        this._syncDnd(now);
+    }
+
+    /** Entra en una llamada desde fuera de la barra (aviso o atajo). */
+    _joinLink(link) {
+        this.menu.close();
+        openUri(link);
+        this._joined = link;
+        this._update();
+    }
+
+    /** Atajo de teclado: une a la reunión en curso o a la siguiente con enlace. */
+    joinShortcut() {
+        const now = nowSecs();
+        const events = this._loaded ? this._visibleEvents(now) : [];
+        const e = events[this._state(now).joinTarget];
+        if (!e) {
+            Main.osdWindowManager.showAll(Gio.ThemedIcon.new('x-office-calendar-symbolic'),
+                'Ninguna reunión con enlace', null, null);
+            return;
+        }
+        this._joinLink(e.link);
+    }
+
+    // --- Avisos ---
+
+    _notify({title, body, iconName, actions}) {
+        if (!this._source) {
+            this._source = newSource();
+            this._source.connect('destroy', () => {
+                this._source = null;
+            });
+            Main.messageTray.add(this._source);
+        }
+        // Con el No molestar que ha puesto Proxima, los avisos de reuniones se siguen viendo.
+        const urgency = this._dndActive()
+            ? MessageTray.Urgency.CRITICAL : MessageTray.Urgency.HIGH;
+        const n = newNotification(this._source, {title, body, iconName, urgency});
+        for (const [text, callback] of actions)
+            n.addAction(text, callback);
+        showNotification(this._source, n);
+    }
+
+    _remindStart(e, now) {
+        const actions = [];
+        if (e.link)
+            actions.push(['Unirse', () => this._joinLink(e.link)]);
+        actions.push([`Recordar en ${SNOOZE_MIN} min`, () => {
+            // Por minutos del reloj, como la barra.
+            this._snoozed.set(reminderKey('start', e), (Math.floor(nowSecs() / 60) + SNOOZE_MIN) * 60);
+        }]);
+        this._notify({
+            ...reminderText(e, now),
+            iconName: e.link ? 'camera-video-symbolic' : 'x-office-calendar-symbolic',
+            actions,
+        });
+    }
+
+    _remindFollowUp(current, next, now) {
+        this._notify({
+            ...followUpText(current, next, now),
+            iconName: 'go-next-symbolic',
+            actions: next.link ? [['Unirse a la siguiente', () => this._joinLink(next.link)]] : [],
+        });
+    }
+
+    _checkReminders(now) {
+        const events = this._visibleEvents(now);
+        const due = dueReminders(events, now, {
+            before: this._settings.get_int('notify-before-minutes'),
+            backToBack: this._settings.get_boolean('notify-back-to-back'),
+        }, this._sent);
+        for (const r of due) {
+            this._sent.add(r.key);
+            if (r.kind === 'start')
+                this._remindStart(events[r.index], now);
+            else
+                this._remindFollowUp(events[r.index], events[r.follow], now);
+        }
+        for (const [key, at] of this._snoozed) {
+            if (now < at)
+                continue;
+            this._snoozed.delete(key);
+            const e = events.find(x => reminderKey('start', x) === key);
+            if (e)
+                this._remindStart(e, now);
+        }
+    }
+
+    // --- No molestar ---
+
+    /** Pone No molestar al entrar en una reunión y lo quita al acabar, si está activado. */
+    _syncDnd(now) {
+        const enabled = this._settings.get_boolean('dnd-during-meetings');
+        if (!this._loaded) {
+            if (!enabled)
+                this._restoreDnd();
+            return;
+        }
+        const action = dndAction({
+            enabled,
+            meeting: inMeeting(this._visibleEvents(now), now),
+            active: this._dndActive(),
+        });
+        if (action === 'on') {
+            const previous = this._notifications.get_boolean('show-banners');
+            // Primero se apunta el valor anterior: si no se puede, No molestar no se toca.
+            try {
+                GLib.mkdir_with_parents(GLib.path_get_dirname(DND_STATE_FILE), 0o700);
+                GLib.file_set_contents(DND_STATE_FILE, previous ? 'true' : 'false');
+            } catch (e) {
+                console.warn(`Proxima: no se pudo guardar el estado de No molestar: ${e.message}`);
+                return;
+            }
+            this._notifications.set_boolean('show-banners', false);
+        } else if (action === 'restore') {
+            this._restoreDnd();
+        }
+    }
+
+    /** ¿Ha puesto Proxima No molestar (y aún no lo ha quitado)? */
+    _dndActive() {
+        return GLib.file_test(DND_STATE_FILE, GLib.FileTest.EXISTS);
+    }
+
+    /** Deja show-banners como estaba antes de que Proxima pusiera No molestar. */
+    _restoreDnd() {
+        if (!this._dndActive())
+            return;
+        let previous = true;
+        try {
+            const [, bytes] = GLib.file_get_contents(DND_STATE_FILE);
+            previous = new TextDecoder().decode(bytes).trim() !== 'false';
+        } catch (e) {
+            console.warn(`Proxima: no se pudo leer el estado de No molestar: ${e.message}`);
+        }
+        // Ante la duda, avisos visibles: No molestar nunca se queda puesto por error.
+        this._notifications.set_boolean('show-banners', previous);
+        GLib.unlink(DND_STATE_FILE);
     }
 
     /** Clic en la barra: entra en la reunión si está empezando. Devuelve true si lo ha hecho. */
@@ -627,8 +852,11 @@ class ProximaIndicator extends PanelMenu.Button {
         }
     }
 
-    /** El engranaje de Ajustes llega con las preferencias. */
-    _addSettingsButton(_row) {
+    _addSettingsButton(row) {
+        row.add_child(this._iconButton('emblem-system-symbolic', 'Ajustes de Proxima', () => {
+            this.menu.close();
+            this._extension.openPreferences();
+        }));
     }
 
     _menuKey(state, events) {
@@ -655,7 +883,12 @@ class ProximaIndicator extends PanelMenu.Button {
         const events = this._visibleEvents(now);
         const state = this._state(now);
 
-        if (this._calendars === 0) {
+        if (this._calendars === 0 && this._hidden > 0) {
+            this._addInfo('Todos los calendarios están ocultos en Ajustes…', () => {
+                this.menu.close();
+                this._extension.openPreferences();
+            });
+        } else if (this._calendars === 0) {
             this._addInfo('No hay calendarios. Añade tu cuenta en Cuentas en línea…', () => {
                 try {
                     GLib.spawn_command_line_async('gnome-control-center online-accounts');
@@ -718,12 +951,20 @@ class ProximaIndicator extends PanelMenu.Button {
 
 export default class ProximaExtension extends Extension {
     enable() {
-        this._indicator = new ProximaIndicator(this);
+        this._settings = this.getSettings(SCHEMA_ID);
+        this.sentReminders ??= new Set();
+        this._indicator = new ProximaIndicator(this, this._settings);
         Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
+        Main.wm.addKeybinding(SHORTCUT_KEY, this._settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP,
+            () => this._indicator?.joinShortcut());
     }
 
     disable() {
+        Main.wm.removeKeybinding(SHORTCUT_KEY);
+        // destroy() quita los avisos y deja No molestar como estaba.
         this._indicator?.destroy();
         this._indicator = null;
+        this._settings = null;
     }
 }
