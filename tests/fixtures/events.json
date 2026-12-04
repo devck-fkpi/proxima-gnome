@@ -1,5 +1,11 @@
 {
   "_comment": "Eventos ficticios para PROXIMA_FIXTURE. offsetMin y durationMin son relativos a ahora; nombres y enlaces inventados.",
+  "calendars": [
+    {"id": "trabajo", "name": "Trabajo", "color": "#3584e4"},
+    {"id": "equipo", "name": "Equipo", "color": "#57e389"},
+    {"id": "festivos", "name": "Festivos en España", "color": "#26a269"},
+    {"id": "cumples", "name": "Cumpleaños y aniversarios", "color": "#c061cb"}
+  ],
   "events": [
     {
       "uid": "demo-revision",
@@ -47,7 +53,9 @@
       "uid": "demo-rechazada",
       "title": "Reunión rechazada (no debe salir)",
       "offsetMin": 200,
-      "attendees": [{"email": "mailto:yo@example.com", "partstat": "DECLINED"}],
+      "attendees": [
+        {"email": "mailto:yo@example.com", "partstat": "DECLINED"}
+      ],
       "selfEmails": ["yo@example.com"],
       "color": "#ff0000"
     },
@@ -84,7 +92,7 @@
       "location": "Sala Norte",
       "texts": [null, "Sala Norte"],
       "color": "#57e389",
-      "calendar": "Equipo"
+      "calendarId": "equipo"
     },
     {
       "uid": "demo-webex",
