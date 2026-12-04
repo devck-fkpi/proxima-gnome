@@ -24,6 +24,10 @@ export const MAX_AVATARS = 3;
 /** La línea del día cubre al menos de 9:00 a 19:00. */
 export const DAY_FROM_HOUR = 9;
 export const DAY_TO_HOUR = 19;
+/** Al abrir el menú se pide a Evolution Data Server que sincronice, como mucho una vez por esto. */
+export const REFRESH_MIN_SECS = 60;
+/** Interfaz D-Bus de cada calendario abierto en Evolution Data Server. */
+export const EDS_CALENDAR_IFACE = 'org.gnome.evolution.dataserver.Calendar';
 
 const SERVICES = [
     ['meet.google.com/', 'Google Meet'],
@@ -756,4 +760,85 @@ export function dndAction({enabled, meeting, active}) {
     if (active && !(enabled && meeting))
         return 'restore';
     return null;
+}
+
+/**
+ * Si se puede pedir otra sincronización a Evolution Data Server: la primera siempre, y luego
+ * una por intervalo para no machacar a Google cada vez que se abre el menú. Si el reloj ha ido
+ * hacia atrás, no se bloquea hasta que vuelva a alcanzar la última.
+ *
+ * @param {number|null} last  cuándo se pidió la última (s), o null si nunca
+ * @param {number} now
+ * @param {number} [minSecs]
+ * @returns {boolean}
+ */
+export function refreshAllowed(last, now, minSecs = REFRESH_MIN_SECS) {
+    return last === null || now < last || now - last >= minSecs;
+}
+
+/**
+ * Si un PropertiesChanged de D-Bus dice que un calendario de EDS ha cambiado: su propiedad
+ * Revision cambia con cada evento creado, modificado o borrado, y solo entonces (una
+ * sincronización que no trae nada nuevo no la toca).
+ *
+ * @param {string} iface  interfaz cuyas propiedades cambian
+ * @param {object|null} changed  propiedades cambiadas (nombre → valor)
+ * @param {string[]} [invalidated]
+ * @returns {boolean}
+ */
+export function calendarChanged(iface, changed, invalidated = []) {
+    if (iface !== EDS_CALENDAR_IFACE)
+        return false;
+    return Object.hasOwn(changed ?? {}, 'Revision') || invalidated.includes('Revision');
+}
+
+/**
+ * Agrupa avisos seguidos en una sola llamada: `fn` corre `delay` ms después del último
+ * `trigger()`, y como mucho `maxWait` ms después del primero de la ráfaga (para que una
+ * sincronización larga no la retrase sin fin). Los temporizadores se inyectan para poder
+ * probarlo sin bucle principal.
+ */
+export class Debouncer {
+    /**
+     * @param {Function} fn
+     * @param {object} opts
+     * @param {number} opts.delay
+     * @param {number} opts.maxWait
+     * @param {(ms: number, cb: Function) => any} opts.schedule  programa `cb`; devuelve su id
+     * @param {(id: any) => void} opts.cancel
+     * @param {() => number} opts.now  reloj en ms
+     */
+    constructor(fn, {delay, maxWait, schedule, cancel, now}) {
+        this._fn = fn;
+        this._delay = delay;
+        this._maxWait = maxWait;
+        this._schedule = schedule;
+        this._cancelTimer = cancel;
+        this._now = now;
+        this._timer = null;
+        this._first = 0;
+    }
+
+    get pending() {
+        return this._timer !== null;
+    }
+
+    trigger() {
+        const now = this._now();
+        if (this._timer === null)
+            this._first = now;
+        else
+            this._cancelTimer(this._timer);
+        const wait = Math.max(0, Math.min(this._delay, this._first + this._maxWait - now));
+        this._timer = this._schedule(wait, () => {
+            this._timer = null;
+            this._fn();
+        });
+    }
+
+    cancel() {
+        if (this._timer !== null)
+            this._cancelTimer(this._timer);
+        this._timer = null;
+    }
 }

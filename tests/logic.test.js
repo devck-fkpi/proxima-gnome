@@ -3,10 +3,11 @@
 import System from 'system';
 
 import {
-    attendeeList, avatarColor, avatarRow, barState, cardLabel, countdown, dayOffset, dayTimeline, dndAction,
-    dueReminders, durationText, followOf, followUpText, groupByDay, hhmm, inMeeting, initials, isDeclined,
-    isFollowing, isFollowUp, meetingLink, minutesUntil, placeName, reminderKey, reminderText, selectEvents,
-    serviceName, startOfDay, timeRange, truncate, validColor, DEFAULT_DURATION_MIN, MAX_EVENTS,
+    attendeeList, avatarColor, avatarRow, barState, calendarChanged, cardLabel, countdown, dayOffset, dayTimeline,
+    dndAction, dueReminders, durationText, followOf, followUpText, groupByDay, hhmm, inMeeting, initials, isDeclined,
+    isFollowing, isFollowUp, meetingLink, minutesUntil, placeName, refreshAllowed, reminderKey, reminderText,
+    selectEvents, serviceName, startOfDay, timeRange, truncate, validColor, Debouncer, DEFAULT_DURATION_MIN,
+    EDS_CALENDAR_IFACE, MAX_EVENTS, REFRESH_MIN_SECS,
 } from '../extension/lib/logic.js';
 
 let failed = 0;
@@ -357,6 +358,93 @@ eq(dndAction({enabled: true, meeting: false, active: true}), 'restore', 'No mole
 eq(dndAction({enabled: false, meeting: true, active: true}), 'restore', 'No molestar: se quita al desactivar la opción');
 eq(dndAction({enabled: false, meeting: true, active: false}), null, 'No molestar: opción apagada, no se toca');
 eq(dndAction({enabled: true, meeting: false, active: false}), null, 'No molestar: fuera de reunión, no se toca');
+
+// --- Refresco forzado al abrir el menú ---
+eq(REFRESH_MIN_SECS, 60, 'como mucho un refresco por minuto');
+eq(refreshAllowed(null, T0), true, 'el primero siempre');
+eq(refreshAllowed(T0, T0 + 59), false, 'a los 59 s, no');
+eq(refreshAllowed(T0, T0 + 60), true, 'al minuto, sí');
+eq(refreshAllowed(T0, T0 + 10, 5), true, 'con otro intervalo');
+eq(refreshAllowed(T0, T0 - 3600), true, 'si el reloj va hacia atrás (cambio de hora a mano), no se bloquea');
+
+// --- Cambios de Evolution Data Server por D-Bus ---
+eq(calendarChanged(EDS_CALENDAR_IFACE, {Revision: 'x'}), true, 'cambia la revisión de un calendario');
+eq(calendarChanged(EDS_CALENDAR_IFACE, {Online: true}), false, 'otra propiedad no cuenta');
+eq(calendarChanged(EDS_CALENDAR_IFACE, {}, ['Revision']), true, 'revisión invalidada');
+eq(calendarChanged('org.gnome.evolution.dataserver.AddressBook', {Revision: 'x'}), false, 'libreta de direcciones, no');
+eq(calendarChanged(EDS_CALENDAR_IFACE, null), false, 'sin datos');
+
+// --- Agrupación de avisos (debounce) con un reloj falso ---
+function fakeTimers() {
+    let t = 0, next = 1;
+    const timers = new Map();
+    return {
+        now: () => t,
+        schedule: (ms, fn) => {
+            const id = next++;
+            timers.set(id, {at: t + ms, fn});
+            return id;
+        },
+        cancel: id => timers.delete(id),
+        /** Avanza el reloj y dispara lo que toque, en orden. */
+        advance(ms) {
+            const end = t + ms;
+            for (;;) {
+                const due = [...timers].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+                if (!due)
+                    break;
+                timers.delete(due[0]);
+                t = due[1].at;
+                due[1].fn();
+            }
+            t = end;
+        },
+        get size() {
+            return timers.size;
+        },
+    };
+}
+{
+    const ft = fakeTimers();
+    let runs = 0;
+    const d = new Debouncer(() => runs++, {delay: 2000, maxWait: 10000, ...ft});
+    d.trigger();
+    d.trigger();
+    d.trigger();
+    eq([runs, d.pending], [0, true], 'debounce: tres avisos seguidos, aún nada');
+    ft.advance(1999);
+    eq(runs, 0, 'debounce: antes del retardo, nada');
+    ft.advance(1);
+    eq([runs, d.pending, ft.size], [1, false, 0], 'debounce: una sola lectura y sin temporizadores');
+    d.trigger();
+    ft.advance(1500);
+    d.trigger();
+    ft.advance(1500);
+    eq(runs, 1, 'debounce: cada aviso nuevo reinicia la espera');
+    ft.advance(500);
+    eq(runs, 2, 'debounce: y lee 2 s después del último');
+}
+{
+    const ft = fakeTimers();
+    let runs = 0;
+    const d = new Debouncer(() => runs++, {delay: 2000, maxWait: 10000, ...ft});
+    for (let i = 0; i < 12; i++) {
+        d.trigger();
+        ft.advance(1000);
+    }
+    eq(runs, 1, 'debounce: con avisos sin parar, lee igualmente a los 10 s');
+    ft.advance(2000);
+    eq(runs, 2, 'debounce: y otra vez al acabar la ráfaga');
+}
+{
+    const ft = fakeTimers();
+    let runs = 0;
+    const d = new Debouncer(() => runs++, {delay: 2000, maxWait: 10000, ...ft});
+    d.trigger();
+    d.cancel();
+    ft.advance(5000);
+    eq([runs, d.pending, ft.size], [0, false, 0], 'debounce: cancelado (al desactivar), no lee');
+}
 
 print(`${passed} correctos, ${failed} fallidos`);
 System.exit(failed ? 1 : 0);
