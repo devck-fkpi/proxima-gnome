@@ -4,6 +4,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## Sin publicar
 
+### Cambiado
+
+- La barra cambia según lo cerca que esté la reunión: la hora si falta más de 1 h, cuenta atrás de 60 a 11 min, ámbar de 10 a 1 min, pastilla azul «Unirse · …» los primeros 5 min (el clic une), «quedan N min» con línea de progreso durante la reunión, «Termina HH:MM → …» si hay otra justo detrás y «Sin reuniones hoy» cuando no queda nada. Cada estado con su icono simbólico de Adwaita.
+- Menú nuevo: tarjeta de la siguiente reunión (servicio, título entero, horas y duración, iniciales de los asistentes, calendario, «Unirse a la reunión», copiar enlace y abrir en Calendario), la línea del día con el tiempo libre, la lista por días con «Seguida» e icono de videollamada o presencial, y pie con «Abrir Calendario».
+- El menú sigue el esquema claro u oscuro del sistema y es translúcido.
+- Un clic en una reunión sin enlace la abre en Calendario.
+
+### Añadido
+
+- El helper da también la ubicación, los asistentes con nombre, el calendario y las reuniones ya terminadas hoy. Si un evento no tiene hora de fin, dura 30 min.
+
 ### Corregido
 
 - La cuenta atrás iba hasta 1-2 minutos por delante del reloj de la barra: se recalculaba cada 30 s sin alinearse con el cambio de minuto (y tras suspender, aún más tarde). Ahora se actualiza con el reloj de GNOME, a la vez que la barra, y cuenta por minutos del reloj.

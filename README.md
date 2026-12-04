@@ -4,9 +4,9 @@
 
 Tu próxima reunión en la barra superior de GNOME Shell, con cuenta atrás y unión en un clic.
 
-![La próxima reunión y su cuenta atrás en la barra superior](docs/barra.png)
+<img src="docs/barra.png" alt="La barra en sus ocho estados: con tiempo, se acerca, ya casi, empieza ya, en curso, seguidas, día libre y compacto" width="400">
 
-<img src="docs/menu.png" alt="Menú con la próxima reunión y las de los próximos días" width="480">
+<img src="docs/menu.png" alt="Menú con la tarjeta de la siguiente reunión, la línea del día y las reuniones por días" width="440">
 
 *Capturas con datos ficticios.*
 
@@ -14,10 +14,26 @@ Es una extensión de GNOME Shell que no habla con Google ni con ningún servidor
 
 ## Qué hace
 
-- **Barra superior:** el título de la próxima reunión y cuánto falta: `Daily en 52 min`, `Revisión en 1 h 8 min`, `Formación en 2 d 1 h`. Los títulos largos se cortan a 28 caracteres.
-- **Unirse en un clic:** durante los primeros 5 minutos de una reunión con enlace, la barra muestra `Unirse - …` y el clic abre la llamada directamente. Después vuelve a abrir el menú (`Ahora - …`).
-- **Menú:** la próxima reunión arriba, con «Unirse a la reunión», y debajo las de los próximos 7 días agrupadas por día (máximo 12). Cada reunión lleva el color de su calendario. Un clic en ella abre la llamada y el botón de la derecha copia el enlace.
-- **Enlaces reconocidos:** Zoom, Google Meet, Microsoft Teams, Webex y Whereby. Se buscan en la URL del evento, la ubicación y la descripción, en ese orden.
+- **Barra superior:** cambia según lo cerca que esté la reunión. Los títulos largos se cortan a 28 caracteres.
+
+  | Estado | Cuándo | Qué se ve |
+  | --- | --- | --- |
+  | Con tiempo | a más de 1 h, hoy | `Planificación · 16:30`, con icono de calendario |
+  | Se acerca | de 60 a 11 min | `Planificación en 25 min`, con icono de alarma |
+  | Ya casi | de 10 a 1 min | lo mismo en ámbar, con un punto |
+  | Empieza ya | primeros 5 min, si tiene enlace | pastilla azul `Unirse · Planificación`: el clic abre la llamada |
+  | En curso | durante la reunión | `Planificación · quedan 18 min` y una línea fina de progreso |
+  | Seguidas | últimos 10 min, si otra empieza justo al acabar | `Termina 17:30 → Daily`, en ámbar |
+  | Día libre | no quedan reuniones hoy | `Sin reuniones hoy`, apagado |
+
+  La cuenta atrás va al minuto, en el mismo instante en que cambia el reloj de la barra. Tras unirse desde la barra, el clic vuelve a abrir el menú.
+- **Menú:**
+  - Arriba, la tarjeta de la siguiente reunión (o la que está en curso): cuánto falta, el servicio de la llamada, el título entero, `16:30 – 17:15 · 45 min`, las iniciales de los asistentes con `+N`, el calendario con su color, el botón «Unirse a la reunión» y dos más para copiar el enlace y abrirla en Calendario.
+  - Debajo, el día en una línea: los bloques ocupados con el color de su calendario, la marca de ahora y el tiempo libre hasta la siguiente (`Libre 25 min`). Va de 9:00 a 19:00, o más si hace falta para que quepan las reuniones.
+  - Después, las reuniones de los próximos 7 días agrupadas por día (máximo 12), con su color, la hora, `Seguida` si no hay respiro con la anterior e icono de videollamada o de presencial (con la sala). Un clic en una con enlace abre la llamada; en una sin enlace, la abre en Calendario.
+  - Sigue el tema claro u oscuro del sistema y es translúcido.
+- **Enlaces reconocidos:** Zoom, Google Meet, Microsoft Teams, Webex y Whereby. Se buscan en la URL del evento, la ubicación y la descripción, en ese orden. El nombre del servicio sale del enlace; no se usan logos.
+- **Asistentes:** sin salas ni recursos, sin quienes han rechazado y sin repetidos. Iniciales como en GNOME: primera letra del nombre y del apellido, o del correo si no hay nombre.
 - **Filtros:** fuera los eventos de todo el día, los cancelados y los que has rechazado. Si la misma invitación llega por dos cuentas, sale una sola vez.
 
 ## Requisitos
@@ -67,7 +83,7 @@ gnome-shell ── extension.js ──(subproceso)──> gjs helper/proxima-hel
                  barra y menú  <──── JSON ────  lee, filtra y ordena              (Cuentas en línea)
 ```
 
-La extensión lanza cada 5 minutos, y al abrir el menú si los datos tienen más de 30 s, un **helper** en gjs. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos de los próximos 7 días, aplica los filtros y devuelve un JSON. La cuenta atrás se recalcula, sin volver a leer nada, en el mismo instante en que cambia el minuto del reloj de la barra: los minutos que faltan son siempre el minuto de inicio menos el que marca el reloj.
+La extensión lanza cada 5 minutos, y al abrir el menú si los datos tienen más de 30 s, un **helper** en gjs. Es el único subproceso. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos desde el principio del día hasta dentro de 7 días, aplica los filtros y devuelve un JSON con título, horas, enlace, ubicación, asistentes, calendario y color. Las reuniones que ya han terminado hoy solo se usan para la línea del día. La cuenta atrás se recalcula, sin volver a leer nada, en el mismo instante en que cambia el minuto del reloj de la barra: los minutos que faltan son siempre el minuto de inicio menos el que marca el reloj.
 
 libecal nunca se carga dentro de gnome-shell. En Wayland, si gnome-shell falla, se cae la sesión entera; si EDS se cuelga o libecal falla, solo cae el helper. La extensión lo lanza sin bloquear, lo mata si tarda más de 45 s y lo cancela al desactivarse.
 
@@ -84,7 +100,7 @@ Evolution Data Server sí tiene todo: URL, ubicación, descripción, estado, tu 
 
 **No aparece en la barra después de instalarla.** Hay que cerrar sesión y volver a entrar una vez; en Wayland no hay otra forma de que GNOME Shell la descubra. Comprueba después que está activada con `gnome-extensions info proxima@fitness-kpi.com` y que las extensiones de usuario no están desactivadas en la app Extensiones.
 
-**Pone «Sin reuniones» y sí tengo.**
+**Pone «Sin reuniones hoy» o el menú sale vacío, y sí tengo.**
 - Comprueba que tu cuenta tiene «Calendario» activado en Configuración → Cuentas en línea.
 - Si acabas de añadir la cuenta, abre Calendario de GNOME una vez para que Evolution Data Server sincronice. Proxima ve lo mismo que ve Calendario.
 - Solo se leen los calendarios marcados en Calendario de GNOME (o Evolution).
@@ -103,7 +119,8 @@ Evolution Data Server sí tiene todo: URL, ubicación, descripción, estado, tu 
 ```
 extension/
   extension.js              indicador, menú y gestión del helper
-  lib/logic.js              lógica pura: enlaces, cuenta atrás, truncado, filtros, deduplicado
+  lib/logic.js              lógica pura: estados de la barra, seguidas, línea del día, tiempo libre,
+                            iniciales, enlaces, cuenta atrás, filtros y deduplicado
   helper/proxima-helper.js  lee Evolution Data Server y devuelve JSON
   metadata.json, stylesheet.css
 tests/
@@ -119,7 +136,7 @@ install.sh
 gjs -m tests/logic.test.js
 ```
 
-No necesitan GNOME Shell. Cubren la detección de enlaces, la cuenta atrás, el truncado, los filtros, el deduplicado, el texto de la barra y la agrupación por días. Se ejecutan en GitHub Actions en cada push a `main` y en cada pull request.
+No necesitan GNOME Shell. Cubren los ocho estados de la barra, las reuniones seguidas, la línea del día y el tiempo libre, las iniciales y los asistentes, la detección de enlaces y del servicio, la cuenta atrás, el truncado, los filtros, el deduplicado y la agrupación por días. Se ejecutan en GitHub Actions en cada push a `main` y en cada pull request.
 
 ### Helper a mano
 
