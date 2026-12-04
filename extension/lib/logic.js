@@ -1,20 +1,38 @@
 // Lógica pura de Proxima: sin GNOME Shell ni GObject, para poder probarla con `gjs -m`.
-// Porta el comportamiento de fitnesskpi/proxima (src/main.rs).
+// Porta el comportamiento de fitnesskpi/proxima (src/main.rs) y añade los estados de la barra,
+// las reuniones seguidas, la línea del día y los asistentes del menú.
 
 export const DAYS_AHEAD = 7;
 export const MAX_EVENTS = 12;
 export const TITLE_MAX = 28;
-/** Una reunión sigue siendo «la próxima» durante sus primeros 5 minutos. */
+/** Durante sus primeros 5 minutos, una reunión con enlace se ofrece para unirse. */
 export const JOIN_WINDOW_MIN = 5;
+/** Hasta aquí la barra cuenta atrás; más lejos enseña la hora. */
+export const SOON_MIN = 60;
+/** Desde aquí la cuenta atrás va en ámbar. */
+export const IMMINENT_MIN = 10;
+/** En los últimos minutos de una reunión con otra justo detrás, la barra avisa. */
+export const FOLLOW_WARN_MIN = 10;
+/** Si un evento llega sin hora de fin, dura esto. */
+export const DEFAULT_DURATION_MIN = 30;
+/** Asistentes que se ven con sus iniciales; el resto va en «+N». */
+export const MAX_AVATARS = 3;
+/** La línea del día cubre al menos de 9:00 a 19:00. */
+export const DAY_FROM_HOUR = 9;
+export const DAY_TO_HOUR = 19;
 
-const LINK_HOSTS = [
-    'zoom.us/',
-    'meet.google.com/',
-    'teams.microsoft.com/',
-    'teams.live.com/',
-    'webex.com/',
-    'whereby.com/',
+const SERVICES = [
+    ['meet.google.com/', 'Google Meet'],
+    ['zoom.us/', 'Zoom'],
+    ['teams.microsoft.com/', 'Microsoft Teams'],
+    ['teams.live.com/', 'Microsoft Teams'],
+    ['webex.com/', 'Webex'],
+    ['whereby.com/', 'Whereby'],
 ];
+const LINK_HOSTS = SERVICES.map(([host]) => host);
+
+// Colores de Adwaita oscuros para que las iniciales en blanco se lean bien.
+const AVATAR_COLORS = ['#1c71d8', '#c64600', '#26a269', '#813d9c', '#a51d2d', '#865e3c', '#0b7a83', '#9c6e03'];
 
 // Lo que corta una URL dentro de un texto: espacios y `"'<>)`.
 const URL_END = /[\s"'<>)]/u;
@@ -46,6 +64,30 @@ export function meetingLink(texts) {
 }
 
 /**
+ * Nombre del servicio de la videollamada, sacado del enlace. Solo texto: nada de logos.
+ *
+ * @param {string|null} link
+ * @returns {string|null}
+ */
+export function serviceName(link) {
+    if (!link)
+        return null;
+    return SERVICES.find(([host]) => link.includes(host))?.[1] ?? null;
+}
+
+/**
+ * Ubicación física del evento: la ubicación sin URLs. Null si no queda nada.
+ *
+ * @param {string|null|undefined} location
+ * @returns {string|null}
+ */
+export function placeName(location) {
+    const s = (location ?? '').replace(/https?:\/\/\S+/gu, '').replace(/\s+/gu, ' ')
+        .replace(/^[\s,;·-]+|[\s,;·-]+$/gu, '');
+    return s || null;
+}
+
+/**
  * Minutos que faltan según el reloj de la barra: minuto de inicio menos el minuto que marca
  * el reloj ahora, sin mirar los segundos. Así a las 16:00:59 una reunión de las 16:30 está
  * «en 30 min», igual que a las 16:00:00, y a las 15:59:59 «en 31 min».
@@ -59,6 +101,21 @@ export function meetingLink(texts) {
  */
 export function minutesUntil(start, now) {
     return Math.floor(start / 60) - Math.floor(now / 60);
+}
+
+/**
+ * Duración en texto: «25 min», «1 h», «1 h 5 min».
+ *
+ * @param {number} min minutos
+ * @returns {string}
+ */
+export function durationText(min) {
+    const m = Math.max(0, Math.round(min));
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    if (h === 0)
+        return `${rest} min`;
+    return rest === 0 ? `${h} h` : `${h} h ${rest} min`;
 }
 
 /**
@@ -78,11 +135,18 @@ export function countdown(start, now) {
         const h = Math.floor((m % 1440) / 60);
         return h === 0 ? `en ${d} d` : `en ${d} d ${h} h`;
     }
-    const h = Math.floor(m / 60);
-    const min = m % 60;
-    if (h === 0)
-        return `en ${min} min`;
-    return min === 0 ? `en ${h} h` : `en ${h} h ${min} min`;
+    return `en ${durationText(m)}`;
+}
+
+/**
+ * Hora local «HH:MM», como el reloj de la barra.
+ *
+ * @param {number} t segundos Unix
+ * @returns {string}
+ */
+export function hhmm(t) {
+    const d = new Date(t * 1000);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /**
@@ -118,51 +182,144 @@ export function isDeclined(ev) {
         self.has(normalizeEmail(a.email)) && (a.partstat ?? '').toUpperCase() === 'DECLINED');
 }
 
+const firstLetter = word => Array.from(word).find(c => /[\p{L}\p{N}]/u.test(c))?.toLocaleUpperCase() ?? '';
+
+/**
+ * Iniciales como las de Adw.Avatar: primera letra de la primera y de la última palabra del
+ * nombre. Sin nombre, del correo («ana.ruiz@…» → «AR»). Lo que va entre paréntesis no cuenta y
+ * «Ruiz, Ana» se lee como «Ana Ruiz».
+ *
+ * @param {string|null|undefined} name
+ * @param {string|null|undefined} email
+ * @returns {string}
+ */
+export function initials(name, email) {
+    let src = (name ?? '').replace(/\([^)]*\)|\[[^\]]*\]/gu, ' ').trim();
+    // «Ruiz, Ana» (como lo escribe Outlook) → «Ana Ruiz».
+    const parts = src.split(',');
+    if (parts.length === 2 && parts[0].trim() && parts[1].trim())
+        src = `${parts[1].trim()} ${parts[0].trim()}`;
+    if (!src || src.includes('@'))
+        src = normalizeEmail(src.includes('@') ? src : email).split('@')[0].replace(/[._+-]+/gu, ' ');
+    const words = src.split(/\s+/u).filter(w => firstLetter(w));
+    if (words.length === 0)
+        return '?';
+    const first = firstLetter(words[0]);
+    return words.length > 1 ? first + firstLetter(words.at(-1)) : first;
+}
+
+/**
+ * Color fijo para cada persona, sacado de su nombre o correo.
+ *
+ * @param {string} key
+ * @returns {string}
+ */
+export function avatarColor(key) {
+    let h = 0;
+    for (const c of key ?? '')
+        h = (h * 31 + c.codePointAt(0)) >>> 0;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+/**
+ * Asistentes que se enseñan: fuera las salas y recursos, los que han rechazado y los
+ * repetidos. Cada uno con nombre, iniciales y color.
+ *
+ * @param {Array<{email?: string, name?: string, partstat?: string, cutype?: string}>} raw
+ * @returns {Array<{name: string, initials: string, color: string}>}
+ */
+export function attendeeList(raw) {
+    const seen = new Set();
+    const list = [];
+    for (const a of raw ?? []) {
+        const cutype = (a.cutype ?? '').toUpperCase();
+        if (cutype === 'ROOM' || cutype === 'RESOURCE')
+            continue;
+        if ((a.partstat ?? '').toUpperCase() === 'DECLINED')
+            continue;
+        const email = normalizeEmail(a.email);
+        const key = email || (a.name ?? '').trim().toLowerCase();
+        if (!key || seen.has(key))
+            continue;
+        seen.add(key);
+        const name = (a.name ?? '').trim() || email;
+        list.push({name, initials: initials(a.name, email), color: avatarColor(key)});
+    }
+    return list;
+}
+
+/**
+ * Los primeros `max` asistentes y cuántos quedan para el «+N».
+ *
+ * @param {object[]} attendees
+ * @param {number} max
+ * @returns {{shown: object[], more: number}}
+ */
+export function avatarRow(attendees, max = MAX_AVATARS) {
+    const list = attendees ?? [];
+    return {shown: list.slice(0, max), more: Math.max(0, list.length - max)};
+}
+
 /**
  * De los eventos crudos del helper a la lista que se muestra: fuera los de todo el día,
  * los cancelados y los rechazados; una sola copia de cada invitación repetida entre
- * cuentas; ordenados por inicio y como mucho `MAX_EVENTS`.
+ * cuentas; ordenados por inicio. De los que no han terminado, como mucho `MAX_EVENTS`.
+ * Los que ya terminaron hoy (desde `dayStart`) se quedan para la línea del día.
  *
- * Evento crudo: {uid, title, start, end, allDay, cancelled, attendees, selfEmails, texts, color}
- * (`start` y `end` en segundos Unix).
+ * Evento crudo: {uid, title, start, end, allDay, cancelled, attendees, selfEmails, texts,
+ * location, color, calendar, calendarId, rid} (`start` y `end` en segundos Unix).
  *
  * @param {object[]} raw
  * @param {number} now segundos Unix
- * @returns {Array<{uid: string, title: string, start: number, end: number, link: string|null, color: string|null}>}
+ * @param {number} [dayStart] desde cuándo se guardan los ya terminados (por defecto, nada)
+ * @returns {object[]}
  */
-export function selectEvents(raw, now) {
+export function selectEvents(raw, now, dayStart = now) {
     // Una misma invitación en dos cuentas llega con el mismo UID de iCalendar. El UID se
     // repite en cada ocurrencia de un evento periódico, así que va con la hora de inicio.
     // Si alguna copia está rechazada se ocultan todas: es la misma persona en dos cuentas.
     const groups = new Map();
     const order = [];
+    const since = Math.min(dayStart, now);
     for (const ev of raw) {
         if (ev.allDay || ev.cancelled)
             continue;
-        if (!(ev.end > now) || !(ev.start < now + DAYS_AHEAD * 86400))
+        const end = ev.end > ev.start ? ev.end : ev.start + DEFAULT_DURATION_MIN * 60;
+        if (!(end > since) || !(ev.start < now + DAYS_AHEAD * 86400))
             continue;
         const key = ev.uid ? `${ev.uid}\n${Math.trunc(ev.start)}` : Symbol('sin-uid');
         let g = groups.get(key);
         if (!g) {
-            g = {first: ev, declined: false};
+            g = {first: ev, end, declined: false};
             groups.set(key, g);
             order.push(g);
         }
         g.declined ||= isDeclined(ev);
     }
 
-    return order
+    const all = order
         .filter(g => !g.declined)
-        .map(({first: ev}) => ({
-            uid: ev.uid ?? '',
-            title: ev.title?.trim() || 'Sin título',
-            start: ev.start,
-            end: ev.end,
-            link: meetingLink(ev.texts ?? []),
-            color: validColor(ev.color),
-        }))
-        .sort((a, b) => a.start - b.start)
-        .slice(0, MAX_EVENTS);
+        .map(({first: ev, end}) => {
+            const link = meetingLink(ev.texts ?? []);
+            return {
+                uid: ev.uid ?? '',
+                title: ev.title?.trim() || 'Sin título',
+                start: ev.start,
+                end,
+                link,
+                service: serviceName(link),
+                place: placeName(ev.location ?? ev.texts?.[1]),
+                color: validColor(ev.color),
+                calendar: ev.calendar?.trim() || null,
+                calendarId: ev.calendarId ?? null,
+                rid: ev.rid ?? null,
+                attendees: attendeeList(ev.attendees),
+            };
+        })
+        .sort((a, b) => a.start - b.start);
+    const past = all.filter(e => e.end <= now);
+    const upcoming = all.filter(e => e.end > now).slice(0, MAX_EVENTS);
+    return [...past, ...upcoming];
 }
 
 /**
@@ -176,35 +333,36 @@ export function validColor(c) {
 }
 
 /**
- * Índice de la próxima reunión: la primera que no lleva más de 5 minutos empezada, contados
- * en minutos del reloj (de las 16:30:00 a las 16:34:59 para una reunión de las 16:30).
+ * ¿`b` empieza justo cuando acaba `a`, sin hueco? Se cuenta en minutos del reloj.
  *
- * @param {Array<{start: number}>} events ordenados por inicio
- * @param {number} now
- * @returns {number} -1 si no hay
+ * @param {{start: number, end: number}} a
+ * @param {{start: number}} b
+ * @returns {boolean}
  */
-export function nextIndex(events, now) {
-    return events.findIndex(e => minutesUntil(e.start, now) > -JOIN_WINDOW_MIN);
+export function isFollowUp(a, b) {
+    return a !== b && b.start > a.start && minutesUntil(b.start, a.end) === 0;
 }
 
 /**
- * Texto de la barra superior y enlace al que lleva el clic directo, si lo hay.
+ * Índice de la reunión que empieza justo al acabar `events[i]`, o -1.
  *
- * @param {Array<{title: string, start: number, link: string|null}>} events
- * @param {number} now
- * @param {string|null} joined enlace al que ya se ha unido (el clic vuelve a abrir el menú)
- * @returns {{text: string, join: string|null, next: number}}
+ * @param {object[]} events
+ * @param {number} i
+ * @returns {number}
  */
-export function panelState(events, now, joined = null) {
-    const next = nextIndex(events, now);
-    if (next < 0)
-        return {text: 'Sin reuniones', join: null, next};
-    const e = events[next];
-    const title = truncate(e.title, TITLE_MAX);
-    if (minutesUntil(e.start, now) > 0)
-        return {text: `${title} ${countdown(e.start, now)}`, join: null, next};
-    const join = e.link && e.link !== joined ? e.link : null;
-    return {text: `${join ? 'Unirse' : 'Ahora'} - ${title}`, join, next};
+export function followOf(events, i) {
+    return i < 0 ? -1 : events.findIndex(e => isFollowUp(events[i], e));
+}
+
+/**
+ * ¿Alguna reunión acaba justo cuando empieza `events[i]`? Es la etiqueta «Seguida».
+ *
+ * @param {object[]} events
+ * @param {number} i
+ * @returns {boolean}
+ */
+export function isFollowing(events, i) {
+    return events.some(e => isFollowUp(e, events[i]));
 }
 
 /**
@@ -223,12 +381,260 @@ export function dayOffset(t, now) {
 }
 
 /**
- * Agrupa por día los eventos del menú, sin la próxima reunión (que va arriba).
+ * Inicio del día local de `now`, en segundos Unix.
+ *
+ * @param {number} now
+ * @returns {number}
+ */
+export function startOfDay(now) {
+    const d = new Date(now * 1000);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
+}
+
+const ICONS = {
+    later: 'x-office-calendar-symbolic',
+    soon: 'alarm-symbolic',
+    imminent: null,
+    join: 'camera-video-symbolic',
+    ongoing: 'camera-video-symbolic',
+    followup: 'go-next-symbolic',
+    free: 'object-select-symbolic',
+};
+const STYLES = {
+    later: 'quiet', soon: 'quiet', imminent: 'amber', join: 'join', ongoing: 'quiet',
+    followup: 'amber', free: 'muted',
+};
+
+/**
+ * Estado de la barra superior. Ocho caras según lo cerca que esté la reunión:
+ *
+ * - `later`     más de 1 h, hoy: «Título · 16:30», icono de calendario.
+ * - `soon`      de 60 a 11 min: «Título en 25 min», icono de alarma.
+ * - `imminent`  de 10 a 1 min: lo mismo en ámbar, con un punto.
+ * - `join`      primeros 5 min con enlace: pastilla azul «Unirse · Título»; el clic une.
+ * - `ongoing`   en curso: «Título · quedan 18 min» y una línea de progreso.
+ * - `followup`  últimos 10 min con otra justo detrás: «Termina 17:30 → Título», en ámbar.
+ * - `free`      nada más hoy: «Sin reuniones hoy», apagado.
+ * - compacto    (formato `compact`) solo icono y tiempo.
+ *
+ * Con formato `full` lo que está a más de 1 h también va con cuenta atrás.
+ *
+ * @param {object[]} events los que no han terminado, ordenados por inicio
+ * @param {number} now segundos Unix
+ * @param {{joined?: string|null, format?: 'auto'|'compact'|'full'}} [opts]
+ * @returns {{kind: string, text: string, label: string, icon: string|null, style: string,
+ *   dot: boolean, progress: number|null, join: string|null, event: number, follow: number,
+ *   card: number, joinTarget: number}}
+ */
+export function barState(events, now, {joined = null, format = 'auto'} = {}) {
+    const started = [];
+    let upcoming = -1;
+    events.forEach((e, i) => {
+        if (!(e.end > now))
+            return;
+        if (minutesUntil(e.start, now) <= 0)
+            started.push(i);
+        else if (upcoming < 0)
+            upcoming = i;
+    });
+    // De las que están en curso, la última en empezar: es en la que se está.
+    const current = started.length ? started.at(-1) : -1;
+    const joinable = started.filter(i => {
+        const e = events[i];
+        return e.link && e.link !== joined && minutesUntil(e.start, now) > -JOIN_WINDOW_MIN;
+    });
+    const follow = followOf(events, current);
+    const m = upcoming >= 0 ? minutesUntil(events[upcoming].start, now) : Infinity;
+
+    let kind;
+    let event;
+    if (joinable.length) {
+        kind = 'join';
+        event = joinable.at(-1);
+    } else if (follow >= 0 && minutesUntil(events[current].end, now) <= FOLLOW_WARN_MIN) {
+        kind = 'followup';
+        event = current;
+    } else if (m <= IMMINENT_MIN) {
+        kind = 'imminent';
+        event = upcoming;
+    } else if (current >= 0) {
+        kind = 'ongoing';
+        event = current;
+    } else if (m <= SOON_MIN) {
+        kind = 'soon';
+        event = upcoming;
+    } else if (upcoming >= 0 && dayOffset(events[upcoming].start, now) === 0) {
+        kind = 'later';
+        event = upcoming;
+    } else {
+        kind = 'free';
+        event = upcoming;
+    }
+
+    const e = events[event];
+    const title = e ? truncate(e.title, TITLE_MAX) : '';
+    const left = e ? Math.max(1, minutesUntil(e.end, now)) : 0;
+    let text, short;
+    switch (kind) {
+    case 'join':
+        text = `Unirse · ${title}`;
+        short = 'Unirse';
+        break;
+    case 'followup':
+        text = `Termina ${hhmm(e.end)} → ${truncate(events[follow].title, TITLE_MAX)}`;
+        short = hhmm(e.end);
+        break;
+    case 'ongoing':
+        text = `${title} · quedan ${durationText(left)}`;
+        short = durationText(left);
+        break;
+    case 'imminent':
+    case 'soon':
+        text = `${title} ${countdown(e.start, now)}`;
+        short = durationText(m);
+        break;
+    case 'later':
+        text = format === 'full' ? `${title} ${countdown(e.start, now)}` : `${title} · ${hhmm(e.start)}`;
+        short = hhmm(e.start);
+        break;
+    default:
+        text = 'Sin reuniones hoy';
+        short = '';
+    }
+
+    let icon = ICONS[kind];
+    if (kind === 'ongoing' && !e.link)
+        icon = 'x-office-calendar-symbolic';
+    const progress = kind === 'ongoing'
+        ? Math.min(1, Math.max(0, (now - e.start) / Math.max(60, e.end - e.start)))
+        : null;
+
+    // La tarjeta del menú: en `followup`, la que viene; si no, aquella de la que habla la barra.
+    const card = kind === 'followup' ? follow : event;
+    // El atajo une a la reunión en curso o a la siguiente (o, a punto de acabar, a la de detrás).
+    let joinTarget = started.filter(i => events[i].link).at(-1) ?? -1;
+    if (kind === 'join')
+        joinTarget = event;
+    else if (kind === 'followup' && events[follow].link)
+        joinTarget = follow;
+    else if (joinTarget < 0)
+        joinTarget = events.findIndex(x => x.link && x.end > now && minutesUntil(x.start, now) > 0);
+
+    return {
+        kind,
+        text: format === 'compact' ? short : text,
+        // Texto completo siempre, para el lector de pantalla y la descripción emergente.
+        label: text,
+        icon,
+        style: STYLES[kind],
+        dot: kind === 'imminent',
+        progress,
+        join: kind === 'join' ? e.link : null,
+        event: event ?? -1,
+        follow,
+        card: card ?? -1,
+        joinTarget,
+    };
+}
+
+/**
+ * Etiqueta de la tarjeta del menú: «Siguiente · en 25 min» o «Ahora · quedan 18 min».
+ *
+ * @param {{start: number, end: number}} e
+ * @param {number} now
+ * @returns {string}
+ */
+export function cardLabel(e, now) {
+    if (minutesUntil(e.start, now) <= 0)
+        return `Ahora · quedan ${durationText(Math.max(1, minutesUntil(e.end, now)))}`;
+    return `Siguiente · ${countdown(e.start, now)}`;
+}
+
+/**
+ * «16:30 – 17:15 · 45 min».
+ *
+ * @param {{start: number, end: number}} e
+ * @returns {string}
+ */
+export function timeRange(e) {
+    return `${hhmm(e.start)} – ${hhmm(e.end)} · ${durationText((e.end - e.start) / 60)}`;
+}
+
+/**
+ * Tiempo libre desde ahora. Si hay una reunión en curso, hasta cuándo se está ocupado
+ * (encadenando las que se solapan o van seguidas).
+ *
+ * @param {object[]} events ordenados por inicio
+ * @param {number} now
+ * @returns {{busy: boolean, text: string}}
+ */
+export function freeTime(events, now) {
+    const live = events.filter(e => e.end > now);
+    let until = now;
+    for (const e of live) {
+        if (e.start <= until && e.end > until)
+            until = e.end;
+    }
+    if (until > now)
+        return {busy: true, text: `Libre desde las ${hhmm(until)}`};
+    const next = live.find(e => e.start > now && dayOffset(e.start, now) === 0);
+    if (!next)
+        return {busy: false, text: 'Libre el resto del día'};
+    return {busy: false, text: `Libre ${durationText(minutesUntil(next.start, now))}`};
+}
+
+/**
+ * La línea del día del menú: de 9:00 a 19:00 o lo que haga falta para que quepan las
+ * reuniones de hoy y la hora actual. Posiciones de 0 a 1. Null si hoy no hay reuniones.
+ *
+ * @param {object[]} events todos los de hoy que hay (también los ya terminados)
+ * @param {number} now
+ * @returns {{from: number, to: number, label: string, blocks: Array<{left: number, width: number,
+ *   color: string|null}>, now: number|null, free: {busy: boolean, text: string}}|null}
+ */
+export function dayTimeline(events, now) {
+    const day = startOfDay(now);
+    const d = new Date(day * 1000);
+    const at = h => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime() / 1000;
+    const next = at(24);
+    const today = events.filter(e => e.end > day && e.start < next);
+    if (today.length === 0)
+        return null;
+
+    const hourOf = t => (t <= day ? 0 : t >= next ? 24 : new Date(t * 1000).getHours());
+    let fromH = Math.min(DAY_FROM_HOUR, hourOf(now), ...today.map(e => hourOf(e.start)));
+    let toH = Math.max(DAY_TO_HOUR, hourOf(now) + 1, ...today.map(e => {
+        const h = hourOf(e.end);
+        return at(h) < Math.min(e.end, next) ? h + 1 : h;
+    }));
+    fromH = Math.max(0, fromH);
+    toH = Math.min(24, toH);
+    const from = at(fromH);
+    const to = at(toH);
+    const span = to - from;
+    const frac = t => Math.min(1, Math.max(0, (t - from) / span));
+
+    return {
+        from,
+        to,
+        label: `Hoy, ${fromH}:00 a ${toH}:00`,
+        blocks: today.map(e => ({
+            left: frac(e.start),
+            width: Math.max(0, frac(e.end) - frac(e.start)),
+            color: e.color,
+        })),
+        now: now >= from && now <= to ? frac(now) : null,
+        free: freeTime(events, now),
+    };
+}
+
+/**
+ * Agrupa por día los eventos del menú, sin el de la tarjeta (que va arriba).
  *
  * @param {Array<{start: number}>} events
  * @param {number} now
  * @param {number} skip índice que no se repite
- * @returns {Array<{offset: number, events: object[]}>}
+ * @returns {Array<{offset: number, events: object[], indices: number[]}>}
  */
 export function groupByDay(events, now, skip = -1) {
     const groups = [];
@@ -237,10 +643,12 @@ export function groupByDay(events, now, skip = -1) {
             return;
         const offset = dayOffset(e.start, now);
         const last = groups.at(-1);
-        if (last && last.offset === offset)
+        if (last && last.offset === offset) {
             last.events.push(e);
-        else
-            groups.push({offset, events: [e]});
+            last.indices.push(i);
+        } else {
+            groups.push({offset, events: [e], indices: [i]});
+        }
     });
     return groups;
 }

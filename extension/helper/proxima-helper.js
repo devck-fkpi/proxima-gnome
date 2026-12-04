@@ -11,7 +11,7 @@
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {selectEvents} from '../lib/logic.js';
+import {selectEvents, startOfDay} from '../lib/logic.js';
 
 const CONNECT_WAIT_SECS = 5;
 
@@ -27,6 +27,8 @@ function fixtureEvents(path, now) {
         attendees: [],
         selfEmails: [],
         texts: [],
+        calendar: 'Trabajo',
+        calendarId: 'fixture',
         ...e,
         start: now + Math.round(e.offsetMin * 60),
         end: now + Math.round((e.offsetMin + (e.durationMin ?? 30)) * 60),
@@ -50,15 +52,24 @@ async function edsEvents(now, until) {
     const toUnix = t => t.as_timet_with_zone(t.get_timezone() ?? tz);
     // Valores enumerados leídos como texto: los getters tipados (get_status(), get_partstat())
     // lanzan excepción en gjs cuando la propiedad no existe.
-    const partstat = prop => {
-        const p = prop.get_first_parameter(ICalGLib.ParameterKind.PARTSTAT_PARAMETER);
-        return p ? p.as_ical_string().split('=').pop().trim().toUpperCase() : '';
+    const param = (prop, kind) => {
+        const p = prop.get_first_parameter(kind);
+        if (!p)
+            return '';
+        // «CN="Ana Ruiz"» → «Ana Ruiz». Solo el primer «=»: el valor puede llevar más.
+        const s = p.as_ical_string();
+        return s.slice(s.indexOf('=') + 1).trim().replace(/^"(.*)"$/su, '$1');
     };
+    const partstat = prop => param(prop, ICalGLib.ParameterKind.PARTSTAT_PARAMETER).toUpperCase();
     const props = (comp, kind) => {
         const list = [];
         for (let p = comp.get_first_property(kind); p; p = comp.get_next_property(kind))
             list.push(p);
         return list;
+    };
+    const recurrenceId = comp => {
+        const p = comp.get_first_property(ICalGLib.PropertyKind.RECURRENCEID_PROPERTY);
+        return p ? p.get_recurrenceid().as_ical_string() : null;
     };
     const instance = (comp, start, end) => {
         const status = comp.get_first_property(ICalGLib.PropertyKind.STATUS_PROPERTY);
@@ -77,7 +88,15 @@ async function edsEvents(now, until) {
             allDay: start.is_date(),
             cancelled: (status?.get_value_as_string() ?? '').trim().toUpperCase() === 'CANCELLED',
             attendees: props(comp, ICalGLib.PropertyKind.ATTENDEE_PROPERTY)
-                .map(p => ({email: p.get_attendee() ?? '', partstat: partstat(p)})),
+                .map(p => ({
+                    email: p.get_attendee() ?? '',
+                    name: param(p, ICalGLib.ParameterKind.CN_PARAMETER),
+                    partstat: partstat(p),
+                    cutype: param(p, ICalGLib.ParameterKind.CUTYPE_PARAMETER).toUpperCase(),
+                })),
+            location: comp.get_location(),
+            // Para abrir el evento en Calendario de GNOME («origen:uid:recurrencia»).
+            rid: recurrenceId(comp),
             texts,
         };
     };
@@ -112,13 +131,15 @@ async function edsEvents(now, until) {
                 // Calendarios locales o de cumpleaños: no tienen correo de cuenta.
             }
             const color = cal.get_color();
+            const calendar = source.get_display_name();
+            const calendarId = source.get_uid();
 
             try {
                 client.generate_instances_sync(now, until, null, (comp, start, end) => {
                     // Una excepción aquí cortaría la generación en silencio: se salta solo
                     // ese evento y se sigue.
                     try {
-                        raw.push({...instance(comp, start, end), selfEmails, color});
+                        raw.push({...instance(comp, start, end), selfEmails, color, calendar, calendarId});
                     } catch (e) {
                         badEvents++;
                         printerr(`proxima-helper: evento ilegible: ${e.message}`);
@@ -145,9 +166,10 @@ async function edsEvents(now, until) {
 
 async function main() {
     const now = Math.floor(Date.now() / 1000);
-    // Margen de 1 h hacia atrás para no perder reuniones en curso; selectEvents descarta
-    // las que ya han terminado.
-    const from = now - 3600;
+    // Desde el principio del día (o 1 h antes, de madrugada) para la línea del día y las
+    // reuniones en curso; selectEvents descarta las terminadas de otros días.
+    const dayStart = startOfDay(now);
+    const from = Math.min(dayStart, now - 3600);
     const until = now + 7 * 86400;
     const fixture = GLib.getenv('PROXIMA_FIXTURE');
 
@@ -157,7 +179,7 @@ async function main() {
     else
         ({raw, calendars, failedSources, badEvents} = await edsEvents(from, until));
 
-    out({ok: true, now, calendars, failedSources, badEvents, events: selectEvents(raw, now)});
+    out({ok: true, now, calendars, failedSources, badEvents, events: selectEvents(raw, now, dayStart)});
 }
 
 try {

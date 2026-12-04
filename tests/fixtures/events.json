@@ -1,35 +1,47 @@
 {
-  "_comment": "Eventos ficticios para PROXIMA_FIXTURE. offsetMin y durationMin son relativos a ahora.",
+  "_comment": "Eventos ficticios para PROXIMA_FIXTURE. offsetMin y durationMin son relativos a ahora; nombres y enlaces inventados.",
   "events": [
     {
-      "uid": "demo-daily",
-      "title": "Daily del equipo de producto",
-      "offsetMin": -2,
-      "durationMin": 15,
-      "texts": [null, null, "Únete con Google Meet: https://meet.google.com/abc-defg-hij"],
-      "color": "#16a765"
-    },
-    {
-      "uid": "demo-ya-empezada",
-      "title": "Revisión que empezó hace rato",
-      "offsetMin": -40,
-      "durationMin": 60,
-      "color": "#9fe1e7"
+      "uid": "demo-revision",
+      "title": "Revisión de diseño",
+      "offsetMin": -150,
+      "durationMin": 45,
+      "texts": [null, null, "https://meet.google.com/abc-defg-hij"],
+      "color": "#62a0ea"
     },
     {
       "uid": "demo-planning",
       "title": "Planificación del sprint y revisión de objetivos trimestrales",
-      "offsetMin": 52,
-      "durationMin": 60,
+      "offsetMin": 25,
+      "durationMin": 45,
+      "texts": [null, null, "Únete con Google Meet: https://meet.google.com/xyz-abcd-efg"],
+      "color": "#3584e4",
+      "attendees": [
+        {"email": "mailto:dana.carrasco@example.com", "name": "Dana Carrasco", "partstat": "ACCEPTED"},
+        {"email": "mailto:julia.espinosa@example.com", "name": "Julia Espinosa", "partstat": "ACCEPTED"},
+        {"email": "mailto:ivan.arroyo@example.com", "name": "Iván Arroyo", "partstat": "TENTATIVE"},
+        {"email": "mailto:sala-norte@resource.example.com", "name": "Sala Norte", "cutype": "ROOM"},
+        {"email": "mailto:marta.soler@example.com", "name": "Marta Soler"},
+        {"email": "mailto:leo.pardo@example.com", "name": "Pardo, Leo"},
+        {"email": "mailto:nora.vidal@example.com"},
+        {"email": "mailto:otro@example.com", "name": "No viene", "partstat": "DECLINED"}
+      ]
+    },
+    {
+      "uid": "demo-daily",
+      "title": "Daily",
+      "offsetMin": 70,
+      "durationMin": 15,
       "texts": [null, "https://acme.zoom.us/j/123456789?pwd=abc&amp;uname=x"],
-      "color": "#62a0ea"
+      "color": "#f6d32d"
     },
     {
       "uid": "demo-cliente",
       "title": "Llamada con cliente",
-      "offsetMin": 150,
+      "offsetMin": 130,
+      "durationMin": 45,
       "texts": ["https://teams.microsoft.com/l/meetup-join/19%3ameeting_demo"],
-      "color": "#ffbe6f"
+      "color": "#ffa348"
     },
     {
       "uid": "demo-rechazada",
@@ -54,23 +66,25 @@
     {
       "uid": "demo-1a1",
       "title": "1:1 semanal",
-      "offsetMin": 1500,
-      "texts": [null, "Sala Norte", "https://whereby.com/proxima-demo"],
-      "color": "#16a765"
+      "offsetMin": 1440,
+      "texts": [null, null, "https://whereby.com/proxima-demo"],
+      "color": "#3584e4"
     },
     {
       "uid": "demo-1a1",
       "title": "1:1 semanal (copia en otra cuenta, no debe salir)",
-      "offsetMin": 1500,
+      "offsetMin": 1440,
       "color": "#ff0000"
     },
     {
-      "uid": "demo-sin-enlace",
+      "uid": "demo-comida",
       "title": "Comida de equipo",
-      "offsetMin": 1600,
+      "offsetMin": 1650,
       "durationMin": 90,
-      "texts": [null, "Restaurante"],
-      "color": "#9fe1e7"
+      "location": "Sala Norte",
+      "texts": [null, "Sala Norte"],
+      "color": "#57e389",
+      "calendar": "Equipo"
     },
     {
       "uid": "demo-webex",

@@ -4,7 +4,9 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
 import GnomeDesktop from 'gi://GnomeDesktop';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -13,7 +15,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {countdown, groupByDay, panelState} from './lib/logic.js';
+import {
+    avatarRow, barState, cardLabel, dayOffset, dayTimeline, groupByDay, hhmm, isFollowing, timeRange, truncate,
+} from './lib/logic.js';
 
 /** Cada cuánto se vuelven a leer los calendarios. */
 const FETCH_SECS = 300;
@@ -21,11 +25,28 @@ const FETCH_SECS = 300;
 const MENU_FETCH_SECS = 30;
 /** Si el helper no ha respondido en este tiempo, se mata. */
 const HELPER_TIMEOUT_SECS = 45;
+/** El título de la tarjeta va en dos líneas como mucho: esto cabe de sobra. */
+const CARD_TITLE_MAX = 90;
+
+const CALENDAR_APP = 'org.gnome.Calendar.desktop';
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
-function hhmm(t) {
-    return GLib.DateTime.new_from_unix_local(t).format('%H:%M');
+// St.BoxLayout pasó de `vertical` a `orientation` en GNOME 48.
+const HAS_ORIENTATION = !!GObject.Object.find_property.call(St.BoxLayout, 'orientation');
+
+function vbox(params = {}) {
+    return new St.BoxLayout(HAS_ORIENTATION
+        ? {...params, orientation: Clutter.Orientation.VERTICAL}
+        : {...params, vertical: true});
+}
+
+function hbox(params = {}) {
+    return new St.BoxLayout(params);
+}
+
+function label(text, style_class, params = {}) {
+    return new St.Label({text, style_class, y_align: Clutter.ActorAlign.CENTER, ...params});
 }
 
 function dayLabel(offset, t) {
@@ -33,7 +54,7 @@ function dayLabel(offset, t) {
         return 'Hoy';
     if (offset === 1)
         return 'Mañana';
-    const s = GLib.DateTime.new_from_unix_local(t).format('%a %-d %b') ?? '';
+    const s = GLib.DateTime.new_from_unix_local(t).format('%A %-d %b') ?? '';
     return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -44,6 +65,61 @@ function openUri(uri) {
         Main.notifyError('Proxima', `No se pudo abrir el enlace: ${e.message}`);
     }
 }
+
+function calendarApp() {
+    return Shell.AppSystem.get_default().lookup_app(CALENDAR_APP);
+}
+
+/** Abre el evento en Calendario de GNOME («origen:uid[:recurrencia]»), o solo la app. */
+function openInCalendar(e) {
+    const app = calendarApp();
+    if (!app)
+        return;
+    const id = e?.calendarId && e.uid ? [e.calendarId, e.uid, e.rid].filter(Boolean).join(':') : null;
+    if (id && GLib.find_program_in_path('gnome-calendar')) {
+        try {
+            Gio.AppInfo.create_from_commandline(`gnome-calendar --uuid ${GLib.shell_quote(id)}`, null,
+                Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION)
+                .launch([], global.create_app_launch_context(0, -1));
+            return;
+        } catch (err) {
+            console.warn(`Proxima: no se pudo abrir el evento en Calendario: ${err.message}`);
+        }
+    }
+    app.activate();
+}
+
+/**
+ * Coloca los hijos de la línea del día por fracciones del ancho (0–1), sin recalcular
+ * píxeles a mano cada vez que cambia el tamaño.
+ */
+const TimelineLayout = GObject.registerClass(
+class ProximaTimelineLayout extends Clutter.LayoutManager {
+    _init() {
+        super._init();
+        this.items = [];
+    }
+
+    vfunc_get_preferred_width() {
+        return [0, 0];
+    }
+
+    vfunc_get_preferred_height() {
+        return [0, 0];
+    }
+
+    vfunc_allocate(_container, box) {
+        const w = box.get_width();
+        const h = box.get_height();
+        for (const it of this.items) {
+            const x1 = Math.round(it.left * w);
+            const x2 = it.px ? x1 + it.px : Math.max(x1 + 2, Math.round((it.left + it.width) * w));
+            it.actor.allocate(new Clutter.ActorBox({
+                x1, x2, y1: -(it.overhang ?? 0), y2: h + (it.overhang ?? 0),
+            }));
+        }
+    }
+});
 
 /**
  * Menú de Proxima. Dos ganchos:
@@ -72,12 +148,14 @@ class ProximaMenu extends PopupMenu.PopupMenu {
     }
 }
 
+const BAR_STYLES = ['proxima-quiet', 'proxima-amber', 'proxima-join', 'proxima-muted'];
+
 const ProximaIndicator = GObject.registerClass(
 class ProximaIndicator extends PanelMenu.Button {
-    _init(extensionPath) {
+    _init(extension) {
         super._init(0.5, 'Proxima');
 
-        this._helperPath = GLib.build_filenamev([extensionPath, 'helper', 'proxima-helper.js']);
+        this._helperPath = GLib.build_filenamev([extension.path, 'helper', 'proxima-helper.js']);
         this._events = [];
         this._loaded = false;
         this._error = null;
@@ -89,14 +167,13 @@ class ProximaIndicator extends PanelMenu.Button {
         this._proc = null;
         this._cancellable = null;
         this._watchdogId = 0;
-        this._nextHeader = null;
+        this._live = null;
+        // Formato de la barra: 'auto', 'compact' o 'full'.
+        this._format = 'auto';
+        this._translucent = true;
 
-        this._label = new St.Label({
-            text: 'Proxima…',
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'proxima-panel-label',
-        });
-        this.add_child(this._label);
+        this.add_style_class_name('proxima-button');
+        this._buildBar();
 
         this.setMenu(new ProximaMenu(this, {
             onToggle: () => this._joinFromPanel(),
@@ -106,6 +183,16 @@ class ProximaIndicator extends PanelMenu.Button {
                     this._fetch();
             },
         }));
+        this.menu.actor.add_style_class_name('proxima-menu');
+        this.menu.connect('open-state-changed', (_m, open) => {
+            if (!open)
+                this._live = null;
+        });
+
+        // Claro u oscuro según el esquema del sistema, como las apps.
+        this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        this._schemeId = this._interface.connect('changed::color-scheme', () => this._applyTheme());
+        this._applyTheme();
 
         // La cuenta atrás se recalcula con el mismo reloj que la barra: WallClock avisa justo
         // al cambiar el minuto que se muestra, y también tras suspender o si cambia la hora o
@@ -121,12 +208,54 @@ class ProximaIndicator extends PanelMenu.Button {
         this._fetch();
     }
 
+    _buildBar() {
+        this._icon = new St.Icon({style_class: 'proxima-bar-icon', icon_size: 14, y_align: Clutter.ActorAlign.CENTER});
+        this._dot = new St.Widget({style_class: 'proxima-dot', y_align: Clutter.ActorAlign.CENTER, visible: false});
+        this._label = label('Proxima…', 'proxima-bar-label');
+        this._label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        const row = hbox({style_class: 'proxima-bar-row', y_align: Clutter.ActorAlign.CENTER});
+        row.add_child(this._icon);
+        row.add_child(this._dot);
+        row.add_child(this._label);
+
+        // Línea fina de progreso de la reunión en curso, pegada abajo.
+        this._progressFill = new St.Widget({
+            style_class: 'proxima-progress-fill', x_expand: true, pivot_point: new Graphene.Point({x: 0, y: 0.5}),
+        });
+        this._progress = new St.Bin({
+            style_class: 'proxima-progress', child: this._progressFill, x_expand: true, y_expand: true,
+            x_align: Clutter.ActorAlign.FILL, y_align: Clutter.ActorAlign.END, visible: false,
+        });
+
+        const bin = new St.Widget({layout_manager: new Clutter.BinLayout(), y_expand: true});
+        bin.add_child(row);
+        bin.add_child(this._progress);
+        this.add_child(bin);
+    }
+
+    _applyTheme() {
+        const light = this._interface.get_string('color-scheme') === 'prefer-light';
+        const actor = this.menu.actor;
+        actor.remove_style_class_name(light ? 'proxima-dark' : 'proxima-light');
+        actor.add_style_class_name(light ? 'proxima-light' : 'proxima-dark');
+        if (this._translucent)
+            actor.add_style_class_name('proxima-glass');
+        else
+            actor.remove_style_class_name('proxima-glass');
+    }
+
     _onDestroy() {
         if (this._clockId) {
             this._clock.disconnect(this._clockId);
             this._clockId = 0;
         }
         this._clock = null;
+        if (this._schemeId) {
+            this._interface.disconnect(this._schemeId);
+            this._schemeId = 0;
+        }
+        this._interface = null;
+        this._live = null;
         this._stopHelper();
     }
 
@@ -215,7 +344,7 @@ class ProximaIndicator extends PanelMenu.Button {
         this._calendars = data.calendars ?? -1;
         this._loaded = true;
         this._error = null;
-        this._update();
+        this._update({menu: false});
         if (this.menu.isOpen)
             this._rebuildMenu();
     }
@@ -223,24 +352,48 @@ class ProximaIndicator extends PanelMenu.Button {
     _setError(message) {
         console.warn(`Proxima: ${message}`);
         this._error = message;
-        this._update();
+        this._update({menu: false});
         if (this.menu.isOpen)
             this._rebuildMenu();
     }
 
-    _update() {
+    _setBar({text, label: full, icon, style, dot, progress}) {
+        for (const s of BAR_STYLES)
+            this.remove_style_class_name(s);
+        this.add_style_class_name(`proxima-${style}`);
+        this._label.text = text;
+        this._label.visible = !!text;
+        this._icon.visible = !!icon;
+        if (icon)
+            this._icon.icon_name = icon;
+        this._dot.visible = !!dot;
+        this._progress.visible = progress !== null && progress !== undefined;
+        if (this._progress.visible)
+            this._progressFill.scale_x = Math.max(0.02, progress);
+        this.accessible_name = `Proxima: ${full}`;
+    }
+
+    _state(now) {
+        return barState(this._visibleEvents(now), now, {joined: this._joined, format: this._format});
+    }
+
+    /** Repinta la barra y, con el menú abierto, lo que en él depende del minuto. */
+    _update({menu = true} = {}) {
         const now = nowSecs();
         if (!this._loaded) {
-            this._label.text = this._error ? 'Calendario no disponible' : 'Proxima…';
+            const text = this._error ? 'Calendario no disponible' : 'Proxima…';
+            this._setBar({
+                text: this._format === 'compact' ? '' : text, label: text,
+                icon: 'x-office-calendar-symbolic', style: 'muted', dot: false, progress: null,
+            });
             this._join = null;
             return;
         }
-        const state = panelState(this._visibleEvents(now), now, this._joined);
-        this._label.text = state.text;
+        const state = this._state(now);
+        this._setBar(state);
         this._join = state.join;
-        // Con el menú abierto, la cabecera sigue al reloj (siempre la de la reunión de debajo).
-        if (this._nextHeader)
-            this._nextHeader.item.label.text = `Próxima ${countdown(this._nextHeader.start, now)}`;
+        if (menu && this.menu.isOpen)
+            this._refreshMenu(now);
     }
 
     /** Clic en la barra: entra en la reunión si está empezando. Devuelve true si lo ha hecho. */
@@ -255,74 +408,237 @@ class ProximaIndicator extends PanelMenu.Button {
             return false;
         const link = this._join;
         openUri(link);
-        // A partir de aquí el clic vuelve a abrir el menú, como en el original.
+        // A partir de aquí el clic vuelve a abrir el menú.
         this._joined = link;
         this._update();
         return true;
     }
 
-    _addHeader(text) {
-        const header = new PopupMenu.PopupSeparatorMenuItem(text);
-        this.menu.addMenuItem(header);
-        return header;
+    // --- Menú ---
+
+    /** Elemento del menú que solo hace de contenedor: sin resaltado ni foco propio. */
+    _addPlain(child, extraClass = null) {
+        const item = new PopupMenu.PopupBaseMenuItem({
+            reactive: false, can_focus: false, activate: false, hover: false,
+            style_class: 'proxima-plain',
+        });
+        item.remove_style_class_name('popup-inactive-menu-item');
+        if (extraClass)
+            item.add_style_class_name(extraClass);
+        child.x_expand = true;
+        item.add_child(child);
+        this.menu.addMenuItem(item);
+        return item;
     }
 
     _addInfo(text, onActivate = null) {
         const item = new PopupMenu.PopupMenuItem(text, {activate: !!onActivate, can_focus: !!onActivate});
-        item.label.add_style_class_name('proxima-info');
+        item.add_style_class_name('proxima-info');
+        item.label.clutter_text.line_wrap = true;
         if (onActivate)
             item.connect('activate', onActivate);
         this.menu.addMenuItem(item);
     }
 
-    _addEvent(e) {
-        const link = e.link;
-        const item = new PopupMenu.PopupBaseMenuItem({
-            activate: !!link,
-            hover: !!link,
-            can_focus: !!link,
-            style_class: 'proxima-event',
+    _iconButton(iconName, accessibleName, onClicked) {
+        const button = new St.Button({
+            style_class: 'proxima-icon-button',
+            child: new St.Icon({icon_name: iconName, icon_size: 16}),
+            accessible_name: accessibleName,
+            can_focus: true,
         });
-        // Sin enlace la fila no hace nada, pero se lee con el color normal.
-        item.remove_style_class_name('popup-inactive-menu-item');
+        button.connect('clicked', onClicked);
+        return button;
+    }
 
-        const bar = new St.Widget({style_class: 'proxima-color', y_align: Clutter.ActorAlign.CENTER});
+    _copyLink(link) {
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, link);
+        this.menu.close();
+        Main.osdWindowManager.showAll(Gio.ThemedIcon.new('edit-copy-symbolic'), 'Enlace copiado', null, null);
+    }
+
+    _avatars(attendees) {
+        const {shown, more} = avatarRow(attendees);
+        const box = hbox({style_class: 'proxima-avatars', y_align: Clutter.ActorAlign.CENTER});
+        const bubble = (text, color, i, accessible) => {
+            const b = new St.Bin({
+                style_class: color ? 'proxima-avatar' : 'proxima-avatar proxima-avatar-more',
+                child: new St.Label({text, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER}),
+                accessible_name: accessible,
+                // Se solapan un poco, como en la maqueta.
+                translation_x: -6 * i,
+            });
+            if (color)
+                b.set_style(`background-color: ${color};`);
+            box.add_child(b);
+        };
+        shown.forEach((a, i) => bubble(a.initials, a.color, i, a.name));
+        if (more > 0)
+            bubble(`+${more}`, null, shown.length, `y ${more} más`);
+        return box;
+    }
+
+    _buildCard(e, now) {
+        const card = vbox({style_class: 'proxima-card'});
+
+        const head = hbox({style_class: 'proxima-card-head'});
+        const cardTitle = label(cardLabel(e, now).toLocaleUpperCase(), 'proxima-card-label', {x_expand: true});
+        head.add_child(cardTitle);
+        const chipText = e.service ?? e.place;
+        if (chipText) {
+            const chip = hbox({style_class: 'proxima-chip', y_align: Clutter.ActorAlign.CENTER});
+            chip.add_child(new St.Icon({
+                icon_name: e.service ? 'camera-video-symbolic' : 'mark-location-symbolic', icon_size: 13,
+            }));
+            chip.add_child(label(truncate(chipText, 24), null));
+            head.add_child(chip);
+        }
+        card.add_child(head);
+
+        const title = label(truncate(e.title, CARD_TITLE_MAX), 'proxima-card-title');
+        title.clutter_text.line_wrap = true;
+        title.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        title.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        card.add_child(title);
+        const offset = dayOffset(e.start, now);
+        const when = offset === 0 ? timeRange(e) : `${dayLabel(offset, e.start)}, ${timeRange(e)}`;
+        card.add_child(label(when, 'proxima-muted'));
+
+        if (e.attendees?.length || e.calendar) {
+            const people = hbox({style_class: 'proxima-card-people'});
+            const avatars = this._avatars(e.attendees ?? []);
+            avatars.x_expand = true;
+            people.add_child(avatars);
+            if (e.calendar) {
+                const cal = hbox({style_class: 'proxima-calendar', y_align: Clutter.ActorAlign.CENTER});
+                const dot = new St.Widget({style_class: 'proxima-cal-dot', y_align: Clutter.ActorAlign.CENTER});
+                if (e.color)
+                    dot.set_style(`background-color: ${e.color};`);
+                cal.add_child(dot);
+                cal.add_child(label(truncate(e.calendar, 24), 'proxima-muted'));
+                people.add_child(cal);
+            }
+            card.add_child(people);
+        }
+
+        const actions = hbox({style_class: 'proxima-card-actions'});
+        if (e.link) {
+            const joinBox = hbox({x_align: Clutter.ActorAlign.CENTER, style_class: 'proxima-join-content'});
+            joinBox.add_child(new St.Icon({icon_name: 'camera-video-symbolic', icon_size: 16}));
+            joinBox.add_child(label('Unirse a la reunión', null));
+            const join = new St.Button({style_class: 'proxima-join-button', child: joinBox, x_expand: true, can_focus: true});
+            join.connect('clicked', () => {
+                this.menu.close();
+                openUri(e.link);
+            });
+            actions.add_child(join);
+            actions.add_child(this._iconButton('edit-copy-symbolic', 'Copiar enlace', () => this._copyLink(e.link)));
+        } else {
+            actions.add_child(new St.Widget({x_expand: true}));
+        }
+        if (calendarApp()) {
+            actions.add_child(this._iconButton('x-office-calendar-symbolic', 'Abrir en Calendario', () => {
+                this.menu.close();
+                openInCalendar(e);
+            }));
+        }
+        if (actions.get_n_children() > 1 || e.link)
+            card.add_child(actions);
+
+        this._addPlain(card, 'proxima-card-item');
+        return cardTitle;
+    }
+
+    _buildTimeline(tl) {
+        const box = vbox({style_class: 'proxima-day'});
+        const head = hbox();
+        head.add_child(label(tl.label, 'proxima-muted proxima-small', {x_expand: true}));
+        const free = label(tl.free.text, tl.free.busy ? 'proxima-muted proxima-small' : 'proxima-free');
+        head.add_child(free);
+        box.add_child(head);
+
+        const layout = new TimelineLayout();
+        const track = new St.Widget({style_class: 'proxima-track', layout_manager: layout, x_expand: true});
+        for (const b of tl.blocks) {
+            const block = new St.Widget({style_class: 'proxima-block'});
+            if (b.color)
+                block.set_style(`background-color: ${b.color};`);
+            track.add_child(block);
+            layout.items.push({actor: block, left: b.left, width: b.width});
+        }
+        const mark = new St.Widget({style_class: 'proxima-now', visible: tl.now !== null});
+        track.add_child(mark);
+        const markItem = {actor: mark, left: tl.now ?? 0, px: 2, overhang: 4};
+        layout.items.push(markItem);
+        box.add_child(track);
+
+        this._addPlain(box, 'proxima-day-item');
+        return {free, mark, markItem, layout};
+    }
+
+    _addRow(e, events, i) {
+        const item = new PopupMenu.PopupBaseMenuItem({style_class: 'proxima-row'});
+        const bar = new St.Widget({style_class: 'proxima-row-bar', y_align: Clutter.ActorAlign.CENTER});
         if (e.color)
             bar.set_style(`background-color: ${e.color};`);
         item.add_child(bar);
+        item.add_child(label(hhmm(e.start), 'proxima-row-time'));
 
-        const label = new St.Label({
-            text: `${hhmm(e.start)} · ${e.title}`,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'proxima-event-label',
-        });
-        item.add_child(label);
-        item.label_actor = label;
+        const title = label(!e.link && e.place ? `${e.title} · ${e.place}` : e.title, 'proxima-row-title', {x_expand: true});
+        title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        item.add_child(title);
+        item.label_actor = title;
 
-        if (link) {
-            item.connect('activate', () => openUri(link));
-            const copy = new St.Button({
-                style_class: 'proxima-copy',
-                child: new St.Icon({icon_name: 'edit-copy-symbolic', style_class: 'popup-menu-icon'}),
-                accessible_name: 'Copiar enlace',
-                can_focus: true,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            copy.connect('clicked', () => {
-                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, link);
-                this.menu.close();
-                Main.osdWindowManager.showAll(Gio.ThemedIcon.new('edit-copy-symbolic'),
-                    'Enlace copiado', null, null);
-            });
-            item.add_child(copy);
+        if (isFollowing(events, i))
+            item.add_child(label('Seguida', 'proxima-badge'));
+        const kind = e.link ? 'camera-video-symbolic' : e.place ? 'mark-location-symbolic' : null;
+        if (kind) {
+            item.add_child(new St.Icon({
+                icon_name: kind, icon_size: 15, style_class: 'proxima-row-icon', y_align: Clutter.ActorAlign.CENTER,
+                accessible_name: e.link ? 'Videollamada' : 'Presencial',
+            }));
         }
+        // Con enlace, el clic entra en la llamada; sin él, abre el evento en Calendario.
+        item.connect('activate', () => (e.link ? openUri(e.link) : openInCalendar(e)));
         this.menu.addMenuItem(item);
+    }
+
+    _addFooter() {
+        const foot = vbox({style_class: 'proxima-foot'});
+        foot.add_child(new St.Widget({style_class: 'proxima-hline', x_expand: true}));
+        const row = hbox({style_class: 'proxima-foot-row'});
+        const app = calendarApp();
+        if (app) {
+            const open = new St.Button({
+                style_class: 'proxima-link-button', label: 'Abrir Calendario', can_focus: true,
+                x_align: Clutter.ActorAlign.START,
+            });
+            open.connect('clicked', () => {
+                this.menu.close();
+                app.activate();
+            });
+            row.add_child(open);
+        }
+        row.add_child(new St.Widget({x_expand: true}));
+        this._addSettingsButton(row);
+        if (row.get_n_children() > 1) {
+            foot.add_child(row);
+            this._addPlain(foot, 'proxima-foot-item');
+        }
+    }
+
+    /** El engranaje de Ajustes llega con las preferencias. */
+    _addSettingsButton(_row) {
+    }
+
+    _menuKey(state, events) {
+        const e = events[state.card];
+        return `${state.card}:${e?.uid}:${e?.start}:${events.length}:${state.kind}`;
     }
 
     _rebuildMenu() {
         this.menu.removeAll();
-        this._nextHeader = null;
+        this._live = null;
         const now = nowSecs();
 
         if (!this._loaded) {
@@ -332,11 +648,12 @@ class ProximaIndicator extends PanelMenu.Button {
             } else {
                 this._addInfo('Cargando reuniones…');
             }
+            this._addFooter();
             return;
         }
 
         const events = this._visibleEvents(now);
-        const {next} = panelState(events, now, this._joined);
+        const state = this._state(now);
 
         if (this._calendars === 0) {
             this._addInfo('No hay calendarios. Añade tu cuenta en Cuentas en línea…', () => {
@@ -348,20 +665,20 @@ class ProximaIndicator extends PanelMenu.Button {
             });
         }
 
-        if (next >= 0) {
-            const e = events[next];
-            this._nextHeader = {item: this._addHeader(`Próxima ${countdown(e.start, now)}`), start: e.start};
-            this._addEvent(e);
-            if (e.link) {
-                const join = new PopupMenu.PopupImageMenuItem('Unirse a la reunión', 'camera-web-symbolic');
-                join.connect('activate', () => openUri(e.link));
-                this.menu.addMenuItem(join);
-            }
+        const live = {key: this._menuKey(state, events), cardLabel: null, cardEvent: null, timeline: null};
+        if (state.card >= 0) {
+            live.cardEvent = events[state.card];
+            live.cardLabel = this._buildCard(live.cardEvent, now);
         }
 
-        for (const group of groupByDay(events, now, next)) {
-            this._addHeader(dayLabel(group.offset, group.events[0].start));
-            group.events.forEach(e => this._addEvent(e));
+        const tl = dayTimeline(this._events, now);
+        if (tl)
+            live.timeline = this._buildTimeline(tl);
+
+        for (const group of groupByDay(events, now, state.card)) {
+            const head = label(dayLabel(group.offset, group.events[0].start).toLocaleUpperCase(), 'proxima-day-head');
+            this._addPlain(head, 'proxima-head-item');
+            group.indices.forEach(i => this._addRow(events[i], events, i));
         }
 
         if (events.length === 0)
@@ -371,17 +688,37 @@ class ProximaIndicator extends PanelMenu.Button {
         else if (this._failedSources > 0)
             this._addInfo(`${this._failedSources} calendario(s) no se pudieron leer`);
 
-        const calendar = Shell.AppSystem.get_default().lookup_app('org.gnome.Calendar.desktop');
-        if (calendar) {
-            this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-            this.menu.addAction('Abrir Calendario', () => calendar.activate());
+        this._addFooter();
+        this._live = live;
+    }
+
+    /** Con el menú abierto, lo que depende del minuto sigue al reloj sin rehacer el menú. */
+    _refreshMenu(now) {
+        const live = this._live;
+        if (!live)
+            return;
+        const events = this._visibleEvents(now);
+        if (this._menuKey(this._state(now), events) !== live.key) {
+            this._rebuildMenu();
+            return;
+        }
+        if (live.cardLabel)
+            live.cardLabel.text = cardLabel(live.cardEvent, now).toLocaleUpperCase();
+        const tl = dayTimeline(this._events, now);
+        if (live.timeline && tl) {
+            const {free, mark, markItem, layout} = live.timeline;
+            free.text = tl.free.text;
+            free.style_class = tl.free.busy ? 'proxima-muted proxima-small' : 'proxima-free';
+            mark.visible = tl.now !== null;
+            markItem.left = tl.now ?? 0;
+            layout.layout_changed();
         }
     }
 });
 
 export default class ProximaExtension extends Extension {
     enable() {
-        this._indicator = new ProximaIndicator(this.path);
+        this._indicator = new ProximaIndicator(this);
         Main.panel.addToStatusArea(this.uuid, this._indicator, 0, 'right');
     }
 
