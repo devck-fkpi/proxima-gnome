@@ -2,6 +2,18 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [SemVer](https://semver.org/lang/es/).
 
+## 0.3.0 - 2026-12-04
+
+### Añadido
+
+- Al abrir el menú, Proxima pide a Evolution Data Server que sincronice ya los calendarios visibles, como mucho una vez por minuto, y enseña «Actualizando…» en el pie mientras tanto. Una reunión recién creada en Google sale sin esperar a la sincronización periódica.
+- Proxima se entera al momento de los cambios en los calendarios (la señal `PropertiesChanged` de `Revision` que EDS publica en D-Bus) y vuelve a leer, con los avisos agrupados. Sin procesos nuevos ni libecal en la shell.
+- El helper acepta `--refresh`.
+
+### Cambiado
+
+- El sondeo de respaldo pasa de 5 a 15 minutos.
+
 ## 0.2.0 - 2026-12-04
 
 ### Añadido

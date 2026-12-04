@@ -108,9 +108,25 @@ gnome-shell ── extension.js ──(subproceso)──> gjs helper/proxima-hel
                  barra y menú  <──── JSON ────  lee, filtra y ordena              (Cuentas en línea)
 ```
 
-La extensión lanza cada 5 minutos, y al abrir el menú si los datos tienen más de 30 s, un **helper** en gjs. Es el único subproceso. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos desde el principio del día hasta dentro de 7 días, aplica los filtros y devuelve un JSON con título, horas, enlace, ubicación, asistentes, calendario y color. Las reuniones que ya han terminado hoy solo se usan para la línea del día. La cuenta atrás se recalcula, sin volver a leer nada, en el mismo instante en que cambia el minuto del reloj de la barra: los minutos que faltan son siempre el minuto de inicio menos el que marca el reloj.
+La extensión lanza un **helper** en gjs cuando Evolution Data Server avisa de un cambio, al abrir el menú y, de respaldo, cada 15 minutos. Es el único subproceso y solo vive lo que dura cada lectura. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos desde el principio del día hasta dentro de 7 días, aplica los filtros y devuelve un JSON con título, horas, enlace, ubicación, asistentes, calendario y color. Las reuniones que ya han terminado hoy solo se usan para la línea del día. La cuenta atrás se recalcula, sin volver a leer nada, en el mismo instante en que cambia el minuto del reloj de la barra: los minutos que faltan son siempre el minuto de inicio menos el que marca el reloj.
 
 libecal nunca se carga dentro de gnome-shell. En Wayland, si gnome-shell falla, se cae la sesión entera; si EDS se cuelga o libecal falla, solo cae el helper. La extensión lo lanza sin bloquear, lo mata si tarda más de 45 s y lo cancela al desactivarse.
+
+### Reuniones nuevas al momento
+
+Una reunión creada en Google tarda en salir por dos esperas: Evolution Data Server sincroniza cada calendario cada cierto tiempo (lo configura cada cuenta) y Proxima tenía que volver a leer. Las dos se acortan así:
+
+- **Al abrir el menú**, Proxima pide a EDS que sincronice ya cada calendario visible (`--refresh`, que usa `e_cal_client_refresh`) y lee lo que tenga. Como mucho una vez por minuto, para no machacar a Google. Mientras tanto, el pie del menú dice «Actualizando…»; no bloquea nada.
+- **Cuando EDS cambia algo**, por esa sincronización, por la suya periódica o porque has creado la reunión en Calendario de GNOME, Proxima se entera al instante y vuelve a leer. Los avisos se agrupan: lee 2 s después del último (como mucho a los 10 s), así que borrar o sincronizar varias cosas a la vez lanza el helper una sola vez.
+- **El sondeo cada 15 minutos** queda solo de respaldo.
+
+Para enterarse de los cambios, la extensión escucha en el bus de sesión la señal `PropertiesChanged` de la interfaz `org.gnome.evolution.dataserver.Calendar`. Cada calendario abierto en EDS publica ahí su propiedad `Revision`, que cambia con cada evento creado, modificado o borrado. Es una suscripción a una señal de D-Bus, sin procesos nuevos y sin libecal en la shell: en reposo no hay nada más en marcha que antes.
+
+Se descartó vigilar con `Gio.FileMonitor` la caché de EDS (`~/.cache/evolution/calendar/<uid>/cache.db`): EDS la reescribe en cada sincronización aunque no traiga nada (claves de sincronización), así que el helper se lanzaría cada vez sin motivo; además los calendarios locales viven en otro sitio (`~/.local/share/evolution/calendar/system/calendar.ics`) y la ruta de cada uno habría que sacarla de EDS. `Revision`, en cambio, no se mueve si la sincronización no trae nada.
+
+La sincronización pedida al abrir el menú se hace dentro de EDS, después de que el helper termine: necesita que el calendario siga abierto en EDS, y en GNOME lo tiene abierto el propio calendario de la barra (`gnome-shell-calendar-server`). Si no, entra con la siguiente sincronización periódica de EDS.
+
+Medido en Fedora 44 (EDS 3.60, dos calendarios de Google y uno local): el helper tarda 0,13 s en leer y 0,5 s con `--refresh` (lee mientras EDS ya está sincronizando), con un pico de 54 MB en los dos casos, y termina. La sincronización con Google pedida así acaba en menos de 1 s.
 
 ### Por qué no `org.gnome.Shell.CalendarServer`
 
@@ -127,7 +143,7 @@ Evolution Data Server sí tiene todo: URL, ubicación, descripción, estado, tu 
 
 **Pone «Sin reuniones hoy» o el menú sale vacío, y sí tengo.**
 - Comprueba que tu cuenta tiene «Calendario» activado en Configuración → Cuentas en línea.
-- Si acabas de añadir la cuenta, abre Calendario de GNOME una vez para que Evolution Data Server sincronice. Proxima ve lo mismo que ve Calendario.
+- Si acabas de añadir la cuenta o de crear la reunión, abre el menú de Proxima: pide a Evolution Data Server que sincronice y la reunión sale en cuanto llega. Proxima ve lo mismo que ve Calendario.
 - Solo se leen los calendarios marcados en Calendario de GNOME (o Evolution).
 - Para ver qué lee el helper: `gjs -m ~/.local/share/gnome-shell/extensions/proxima@fitness-kpi.com/helper/proxima-helper.js`.
 
@@ -152,7 +168,7 @@ extension/
   schemas/                  esquema de GSettings (install.sh lo compila en el destino)
   lib/logic.js              lógica pura: estados de la barra, seguidas, línea del día, tiempo libre,
                             iniciales, enlaces, cuenta atrás, filtros y deduplicado
-  helper/proxima-helper.js  lee Evolution Data Server y devuelve JSON (--hide UID, --sources)
+  helper/proxima-helper.js  lee Evolution Data Server y devuelve JSON (--hide UID, --sources, --refresh)
   metadata.json, stylesheet.css
 tests/
   logic.test.js             tests de la lógica pura
@@ -167,12 +183,13 @@ install.sh
 gjs -m tests/logic.test.js
 ```
 
-No necesitan GNOME Shell. Cubren los ocho estados de la barra, las reuniones seguidas, la línea del día y el tiempo libre, las iniciales y los asistentes, la detección de enlaces y del servicio, la cuenta atrás, el truncado, los filtros, el deduplicado y la agrupación por días. Se ejecutan en GitHub Actions en cada push a `main` y en cada pull request.
+No necesitan GNOME Shell. Cubren los ocho estados de la barra, las reuniones seguidas, la línea del día y el tiempo libre, las iniciales y los asistentes, la detección de enlaces y del servicio, la cuenta atrás, el truncado, los filtros, el deduplicado, la agrupación por días, el límite de un refresco por minuto, qué señales de EDS cuentan como cambio y la agrupación de avisos (debounce). Se ejecutan en GitHub Actions en cada push a `main` y en cada pull request.
 
 ### Helper a mano
 
 ```sh
 gjs -m extension/helper/proxima-helper.js                                              # tus calendarios
+gjs -m extension/helper/proxima-helper.js --refresh                                    # pide sincronizar y lee
 PROXIMA_FIXTURE=tests/fixtures/events.json gjs -m extension/helper/proxima-helper.js   # reuniones ficticias
 ```
 
@@ -196,7 +213,16 @@ tests/nested/drive.sh /tmp/proxima-nested click 1000 16      # clic real en esas
 tests/nested/drive.sh /tmp/proxima-nested eval 'Main.panel.statusArea["proxima@fitness-kpi.com"]._label.text'
 ```
 
-Se para con `pkill -f '^gnome-shell --headless --no-x11 --mode=proxima-test'`.
+Cada ejecución del helper se apunta en `/tmp/proxima-nested/helper-runs.txt` (`read` o `refresh`). Para simular que EDS anuncia un cambio en la shell aislada, cambia `PROXIMA_FIXTURE` y emite la señal en su bus:
+
+```sh
+DBUS_SESSION_BUS_ADDRESS=$(cat /tmp/proxima-nested/bus) gdbus emit --session \
+    --object-path /org/gnome/evolution/dataserver/Subprocess/1/2 \
+    --signal org.freedesktop.DBus.Properties.PropertiesChanged \
+    "'org.gnome.evolution.dataserver.Calendar'" "{'Revision': <'prueba'>}" "@as []"
+```
+
+Se para matando su proceso de gnome-shell. Si hay varias shells aisladas a la vez, mata solo la que tenga tu directorio en `PROXIMA_NESTED_DIR` (en `/proc/PID/environ`); `pkill -f '^gnome-shell --headless --no-x11 --mode=proxima-test'` las para todas.
 
 ## Créditos
 

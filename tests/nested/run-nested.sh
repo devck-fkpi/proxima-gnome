@@ -11,9 +11,10 @@
 #                     PROXIMA_FIXTURE= vacío el helper lee EDS, pero desde este bus aislado
 #                     arrancaría otro EDS sobre los mismos datos: no lo hagas.
 #
-# Deja en el directorio: bus (dirección D-Bus), shell.log y opened-urls.txt (lo que la
-# extensión haya intentado abrir; un navegador falso lo apunta ahí). Se para con Ctrl+C o
-# matando el proceso de gnome-shell.
+# Deja en el directorio: bus (dirección D-Bus), shell.log, opened-urls.txt (lo que la
+# extensión haya intentado abrir; un navegador falso lo apunta ahí) y helper-runs.txt (una
+# línea por ejecución del helper: «read» o «refresh»). Se para con Ctrl+C o matando el
+# proceso de gnome-shell.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,6 +49,7 @@ x-scheme-handler/https=proxima-fake-browser.desktop
 x-scheme-handler/http=proxima-fake-browser.desktop
 EOF
 : > "$T/opened-urls.txt"
+: > "$T/helper-runs.txt"
 
 export HOME="$T/home"
 export XDG_CONFIG_HOME="$T/config"
@@ -59,6 +61,7 @@ export XDG_DATA_DIRS="$T/sysdata:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export XDG_CURRENT_DESKTOP=GNOME
 export PROXIMA_FIXTURE=${PROXIMA_FIXTURE-$repo/tests/fixtures/events.json}
 export PROXIMA_NESTED_DIR="$T"
+export PROXIMA_HELPER_LOG="$T/helper-runs.txt"
 export PROXIMA_UUID="$uuid"
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS GNOME_SETUP_DISPLAY
 

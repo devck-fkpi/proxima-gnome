@@ -7,9 +7,17 @@
 //   gjs -m proxima-helper.js                      # reuniones
 //   gjs -m proxima-helper.js --hide UID --hide UID  # sin esos calendarios
 //   gjs -m proxima-helper.js --sources            # solo la lista de calendarios (para Ajustes)
+//   gjs -m proxima-helper.js --refresh            # pide a EDS que sincronice y lee como siempre
+//
+// `--refresh` pide a cada calendario visible que se sincronice ya con su servidor (Google,
+// CalDAV…) y devuelve lo que EDS tiene en ese momento. La sincronización sigue dentro de EDS
+// después de salir: cuando trae algo nuevo, la extensión se entera por D-Bus y vuelve a leer.
 //
 // Variables de entorno:
 //   PROXIMA_FIXTURE=fichero.json  usa eventos de prueba en vez de EDS (ver tests/fixtures).
+//   PROXIMA_HELPER_LOG=fichero    apunta en él cada ejecución («read» o «refresh»), para las
+//                                 pruebas de la shell aislada.
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
@@ -44,17 +52,28 @@ function fixtureEvents(path, now, hidden) {
         .filter(e => !hidden.has(e.calendarId));
 }
 
-/** Argumentos: `--sources` y `--hide UID` (repetible). */
+/** Argumentos: `--sources`, `--refresh` y `--hide UID` (repetible). */
 function parseArgs(argv) {
     const hidden = new Set();
-    let sources = false;
+    let sources = false, refresh = false;
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === '--sources')
             sources = true;
+        else if (argv[i] === '--refresh')
+            refresh = true;
         else if (argv[i] === '--hide' && i + 1 < argv.length)
             hidden.add(argv[++i]);
     }
-    return {sources, hidden};
+    return {sources, refresh, hidden};
+}
+
+function logRun(mode) {
+    const path = GLib.getenv('PROXIMA_HELPER_LOG');
+    if (!path)
+        return;
+    const stream = Gio.File.new_for_path(path).append_to(Gio.FileCreateFlags.NONE, null);
+    stream.write_all(new TextEncoder().encode(`${mode}\n`), null);
+    stream.close(null);
 }
 
 async function openRegistry() {
@@ -89,7 +108,7 @@ async function edsSources() {
     }
 }
 
-async function edsEvents(now, until, hidden) {
+async function edsEvents(now, until, hidden, refresh) {
     // Imports dinámicos: con PROXIMA_FIXTURE no hace falta EDS instalado.
     const {EDataServer, registry} = await openRegistry();
     const {default: ECal} = await import('gi://ECal?version=2.0');
@@ -101,6 +120,7 @@ async function edsEvents(now, until, hidden) {
     let badEvents = 0;
     let calendars = 0;
     let hiddenCount = 0;
+    let refreshed = 0;
     const tz = ECal.util_get_system_timezone();
 
     const toUnix = t => t.as_timet_with_zone(t.get_timezone() ?? tz);
@@ -181,6 +201,17 @@ async function edsEvents(now, until, hidden) {
             if (tz)
                 client.set_default_timezone(tz);
 
+            // Solo programa la sincronización (vuelve en ~1 ms): EDS la hace en su proceso.
+            // Los calendarios locales no la admiten.
+            if (refresh && client.check_refresh_supported()) {
+                try {
+                    client.refresh_sync(null);
+                    refreshed++;
+                } catch (e) {
+                    printerr(`proxima-helper: no se pudo sincronizar un calendario: ${e.message}`);
+                }
+            }
+
             const selfEmails = [];
             try {
                 const [ok, email] = client.get_backend_property_sync('cal-email-address', null);
@@ -215,7 +246,7 @@ async function edsEvents(now, until, hidden) {
         // pendientes revienta. Se sueltan solos al salir.
         closeRegistry(registry);
     }
-    return {raw, calendars, failedSources, badEvents, hidden: hiddenCount};
+    return {raw, calendars, failedSources, badEvents, hidden: hiddenCount, refreshed};
 }
 
 async function main() {
@@ -234,13 +265,19 @@ async function main() {
         return;
     }
 
-    let raw, calendars = 1, failedSources = 0, badEvents = 0, hidden = 0;
-    if (fixture)
+    logRun(args.refresh ? 'refresh' : 'read');
+    let raw, calendars = 1, failedSources = 0, badEvents = 0, hidden = 0, refreshed = 0;
+    if (fixture) {
         raw = fixtureEvents(fixture, now, args.hidden);
-    else
-        ({raw, calendars, failedSources, badEvents, hidden} = await edsEvents(from, until, args.hidden));
+    } else {
+        ({raw, calendars, failedSources, badEvents, hidden, refreshed} =
+            await edsEvents(from, until, args.hidden, args.refresh));
+    }
 
-    out({ok: true, now, calendars, hidden, failedSources, badEvents, events: selectEvents(raw, now, dayStart)});
+    out({
+        ok: true, now, calendars, hidden, failedSources, badEvents, refreshed,
+        events: selectEvents(raw, now, dayStart),
+    });
 }
 
 try {

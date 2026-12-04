@@ -19,14 +19,26 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    avatarRow, barState, cardLabel, dayOffset, dayTimeline, dndAction, dueReminders, followUpText, groupByDay,
-    hhmm, inMeeting, isFollowing, reminderKey, reminderText, timeRange, truncate, SNOOZE_MIN,
+    avatarRow, barState, calendarChanged, cardLabel, dayOffset, dayTimeline, dndAction, dueReminders, followUpText,
+    groupByDay, hhmm, inMeeting, isFollowing, refreshAllowed, reminderKey, reminderText, timeRange, truncate,
+    Debouncer, EDS_CALENDAR_IFACE, SNOOZE_MIN,
 } from './lib/logic.js';
 
-/** Cada cuánto se vuelven a leer los calendarios. */
-const FETCH_SECS = 300;
+/**
+ * Respaldo: cada cuánto se vuelven a leer los calendarios aunque EDS no haya avisado de ningún
+ * cambio. Lo normal es enterarse antes, por D-Bus (ver _watchEds).
+ */
+const FETCH_SECS = 900;
 /** Al abrir el menú se releen si los datos tienen más de esto. */
 const MENU_FETCH_SECS = 30;
+/**
+ * Tras pedir a EDS que sincronice, el menú dice «Actualizando…» al menos este tiempo: lo que
+ * tarda la sincronización con Google (~1 s) más la espera de los avisos de cambio.
+ */
+const REFRESH_SETTLE_SECS = 6;
+/** Los avisos de cambio de EDS se agrupan: se lee 2 s después del último, y como mucho a los 10 s. */
+const CHANGE_DEBOUNCE_MS = 2000;
+const CHANGE_MAX_WAIT_MS = 10000;
 /** Si el helper no ha respondido en este tiempo, se mata. */
 const HELPER_TIMEOUT_SECS = 45;
 /** El título de la tarjeta va en dos líneas como mucho: esto cabe de sobra. */
@@ -201,6 +213,13 @@ class ProximaIndicator extends PanelMenu.Button {
         this._failedSources = 0;
         this._calendars = -1;
         this._lastFetch = 0;
+        // Última sincronización pedida a EDS al abrir el menú (null: ninguna).
+        this._lastRefresh = null;
+        // Lectura pedida mientras el helper estaba en marcha: 'read', 'refresh' o null.
+        this._queued = null;
+        this._syncing = false;
+        this._settleId = 0;
+        this._syncLabel = null;
         this._join = null;
         this._joined = null;
         this._proc = null;
@@ -243,7 +262,10 @@ class ProximaIndicator extends PanelMenu.Button {
             onToggle: () => this._joinFromPanel(),
             onOpen: () => {
                 this._rebuildMenu();
-                if (nowSecs() - this._lastFetch >= MENU_FETCH_SECS)
+                const now = nowSecs();
+                if (refreshAllowed(this._lastRefresh, now))
+                    this._refresh(now);
+                else if (now - this._lastFetch >= MENU_FETCH_SECS)
                     this._fetch();
             },
         }));
@@ -268,8 +290,66 @@ class ProximaIndicator extends PanelMenu.Button {
             this._update();
         });
 
+        this._watchEds();
         this.connect('destroy', () => this._onDestroy());
         this._fetch();
+    }
+
+    /**
+     * Se entera al momento de los cambios en los calendarios de Evolution Data Server, sin
+     * procesos ni libecal: cada calendario abierto en EDS publica en D-Bus su propiedad Revision,
+     * que cambia cuando se crea, modifica o borra un evento (también al sincronizar con Google, si
+     * trae algo). Aquí solo se escucha la señal PropertiesChanged en el bus de sesión; la lectura
+     * la sigue haciendo el helper, con los avisos agrupados para no lanzarlo diez veces seguidas.
+     */
+    _watchEds() {
+        this._changes = new Debouncer(() => this._fetch(), {
+            delay: CHANGE_DEBOUNCE_MS,
+            maxWait: CHANGE_MAX_WAIT_MS,
+            schedule: (ms, cb) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                cb();
+                return GLib.SOURCE_REMOVE;
+            }),
+            cancel: id => GLib.source_remove(id),
+            now: () => GLib.get_monotonic_time() / 1000,
+        });
+        // arg0 es la interfaz cuyas propiedades cambian: el bus solo nos manda las de calendarios.
+        this._edsSignalId = Gio.DBus.session.signal_subscribe(null, 'org.freedesktop.DBus.Properties',
+            'PropertiesChanged', null, EDS_CALENDAR_IFACE, Gio.DBusSignalFlags.NONE,
+            (_conn, _sender, _path, _iface, _signal, params) => {
+                const [iface, changed, invalidated] = params.deepUnpack();
+                if (calendarChanged(iface, changed, invalidated))
+                    this._changes.trigger();
+            });
+    }
+
+    /**
+     * Al abrir el menú: pide a EDS que sincronice ya (como mucho una vez por minuto) y lee lo que
+     * tenga. Lo que traiga la sincronización llega después por _watchEds.
+     */
+    _refresh(now) {
+        this._lastRefresh = now;
+        this._setSyncing(true);
+        if (this._settleId)
+            GLib.source_remove(this._settleId);
+        this._settleId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SETTLE_SECS, () => {
+            this._settleId = 0;
+            this._maybeEndSync();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._fetch({refresh: true});
+    }
+
+    /** «Actualizando…» se quita cuando ha pasado la espera y no queda ninguna lectura pendiente. */
+    _maybeEndSync() {
+        if (this._syncing && !this._settleId && !this._proc && !this._queued && !this._changes.pending)
+            this._setSyncing(false);
+    }
+
+    _setSyncing(on) {
+        this._syncing = on;
+        if (this._syncLabel)
+            this._syncLabel.visible = on;
     }
 
     _buildBar() {
@@ -329,6 +409,16 @@ class ProximaIndicator extends PanelMenu.Button {
         }
         this._interface = null;
         this._live = null;
+        if (this._edsSignalId) {
+            Gio.DBus.session.signal_unsubscribe(this._edsSignalId);
+            this._edsSignalId = 0;
+        }
+        this._changes.cancel();
+        if (this._settleId) {
+            GLib.source_remove(this._settleId);
+            this._settleId = 0;
+        }
+        this._syncLabel = null;
         this._stopHelper();
     }
 
@@ -341,6 +431,7 @@ class ProximaIndicator extends PanelMenu.Button {
         this._cancellable = null;
         this._proc?.force_exit();
         this._proc = null;
+        this._queued = null;
     }
 
     /** Eventos que aún no han terminado (los datos pueden tener unos minutos). */
@@ -348,16 +439,22 @@ class ProximaIndicator extends PanelMenu.Button {
         return this._events.filter(e => e.end > now);
     }
 
-    _fetch() {
-        if (this._proc)
+    /** Lanza el helper; con `refresh`, pide antes a EDS que sincronice (`--refresh`). */
+    _fetch({refresh = false} = {}) {
+        if (this._proc) {
+            // Lo que se pida mientras lee el helper se lee justo después: así no se pierde un
+            // cambio que EDS anuncie a media lectura.
+            this._queued = refresh || this._queued === 'refresh' ? 'refresh' : 'read';
             return;
+        }
         this._lastFetch = nowSecs();
 
         let proc;
         try {
             const gjs = GLib.find_program_in_path('gjs') ?? '/usr/bin/gjs';
             const hide = this._settings.get_strv('hidden-calendars').flatMap(id => ['--hide', id]);
-            proc = Gio.Subprocess.new([gjs, '-m', this._helperPath, ...hide],
+            const args = refresh ? ['--refresh', ...hide] : hide;
+            proc = Gio.Subprocess.new([gjs, '-m', this._helperPath, ...args],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
         } catch (e) {
             this._setError(`No se pudo lanzar el helper: ${e.message}`);
@@ -389,10 +486,24 @@ class ProximaIndicator extends PanelMenu.Button {
                 [, stdout, stderr] = proc.communicate_utf8_finish(res);
             } catch (e) {
                 this._setError(e.message);
+                this._afterHelper();
                 return;
             }
-            this._onHelperOutput(proc, stdout ?? '', stderr ?? '');
+            try {
+                this._onHelperOutput(proc, stdout ?? '', stderr ?? '');
+            } finally {
+                this._afterHelper();
+            }
         });
+    }
+
+    _afterHelper() {
+        const queued = this._queued;
+        this._queued = null;
+        if (queued)
+            this._fetch({refresh: queued === 'refresh'});
+        else
+            this._maybeEndSync();
     }
 
     _onHelperOutput(proc, stdout, stderr) {
@@ -845,6 +956,15 @@ class ProximaIndicator extends PanelMenu.Button {
             row.add_child(open);
         }
         row.add_child(new St.Widget({x_expand: true}));
+        // Mientras EDS sincroniza tras abrir el menú; no bloquea nada.
+        const sync = label('Actualizando…', 'proxima-muted proxima-small proxima-syncing',
+            {visible: this._syncing});
+        sync.connect('destroy', () => {
+            if (this._syncLabel === sync)
+                this._syncLabel = null;
+        });
+        this._syncLabel = sync;
+        row.add_child(sync);
         this._addSettingsButton(row);
         if (row.get_n_children() > 1) {
             foot.add_child(row);
