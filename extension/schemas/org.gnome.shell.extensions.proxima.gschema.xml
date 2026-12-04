@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.proxima" path="/org/gnome/shell/extensions/proxima/">
+    <key name="panel-format" type="s">
+      <choices><choice value="auto"/><choice value="compact"/><choice value="full"/></choices>
+      <default>'auto'</default>
+      <summary>Formato de la barra: auto (estados), compact (icono y tiempo), full (título y cuenta atrás siempre)</summary>
+    </key>
+    <key name="show-when-empty" type="b"><default>true</default><summary>Mostrar en la barra cuando no hay reuniones</summary></key>
+    <key name="translucent-menu" type="b"><default>true</default><summary>Menú translúcido</summary></key>
+    <key name="notify-before-minutes" type="i"><range min="0" max="10"/><default>1</default><summary>Minutos de antelación del aviso (0 = sin aviso)</summary></key>
+    <key name="notify-back-to-back" type="b"><default>true</default><summary>Avisar 5 min antes de acabar si hay otra reunión justo detrás</summary></key>
+    <key name="dnd-during-meetings" type="b"><default>false</default><summary>Activar No molestar durante las reuniones</summary></key>
+    <key name="hidden-calendars" type="as"><default>[]</default><summary>UID de las fuentes de Evolution Data Server que no se muestran</summary></key>
+    <key name="join-shortcut" type="as"><default>['&lt;Super&gt;j']</default><summary>Atajo para unirse a la reunión en curso o la siguiente</summary></key>
+  </schema>
+</schemalist>

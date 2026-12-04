@@ -19,13 +19,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar gjs
+      - name: Instalar gjs y glib-compile-schemas
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gjs
+          sudo apt-get install -y --no-install-recommends gjs libglib2.0-bin
 
       - name: Versión de gjs
         run: gjs --version
 
       - name: Tests
         run: gjs -m tests/logic.test.js
+
+      - name: Esquema de ajustes
+        run: glib-compile-schemas --strict --dry-run extension/schemas
