@@ -2,6 +2,12 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [SemVer](https://semver.org/lang/es/).
 
+## Sin publicar
+
+### Corregido
+
+- La cuenta atrás iba hasta 1-2 minutos por delante del reloj de la barra: se recalculaba cada 30 s sin alinearse con el cambio de minuto (y tras suspender, aún más tarde). Ahora se actualiza con el reloj de GNOME, a la vez que la barra, y cuenta por minutos del reloj.
+
 ## 0.1.0 - 2026-12-03
 
 Primera versión.

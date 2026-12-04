@@ -4,6 +4,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
+import GnomeDesktop from 'gi://GnomeDesktop';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -14,8 +15,6 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {countdown, groupByDay, panelState} from './lib/logic.js';
 
-/** Cada cuánto se recalcula la cuenta atrás (no lanza nada, solo cambia el texto). */
-const TICK_SECS = 30;
 /** Cada cuánto se vuelven a leer los calendarios. */
 const FETCH_SECS = 300;
 /** Al abrir el menú se releen si los datos tienen más de esto. */
@@ -90,6 +89,7 @@ class ProximaIndicator extends PanelMenu.Button {
         this._proc = null;
         this._cancellable = null;
         this._watchdogId = 0;
+        this._nextHeader = null;
 
         this._label = new St.Label({
             text: 'Proxima…',
@@ -107,11 +107,14 @@ class ProximaIndicator extends PanelMenu.Button {
             },
         }));
 
-        this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, TICK_SECS, () => {
+        // La cuenta atrás se recalcula con el mismo reloj que la barra: WallClock avisa justo
+        // al cambiar el minuto que se muestra, y también tras suspender o si cambia la hora o
+        // la zona horaria. Un temporizador propio cada N segundos se desfasa del reloj.
+        this._clock = new GnomeDesktop.WallClock();
+        this._clockId = this._clock.connect('notify::clock', () => {
             if (nowSecs() - this._lastFetch >= FETCH_SECS)
                 this._fetch();
             this._update();
-            return GLib.SOURCE_CONTINUE;
         });
 
         this.connect('destroy', () => this._onDestroy());
@@ -119,10 +122,11 @@ class ProximaIndicator extends PanelMenu.Button {
     }
 
     _onDestroy() {
-        if (this._tickId) {
-            GLib.source_remove(this._tickId);
-            this._tickId = 0;
+        if (this._clockId) {
+            this._clock.disconnect(this._clockId);
+            this._clockId = 0;
         }
+        this._clock = null;
         this._stopHelper();
     }
 
@@ -234,6 +238,9 @@ class ProximaIndicator extends PanelMenu.Button {
         const state = panelState(this._visibleEvents(now), now, this._joined);
         this._label.text = state.text;
         this._join = state.join;
+        // Con el menú abierto, la cabecera sigue al reloj (siempre la de la reunión de debajo).
+        if (this._nextHeader)
+            this._nextHeader.item.label.text = `Próxima ${countdown(this._nextHeader.start, now)}`;
     }
 
     /** Clic en la barra: entra en la reunión si está empezando. Devuelve true si lo ha hecho. */
@@ -255,7 +262,9 @@ class ProximaIndicator extends PanelMenu.Button {
     }
 
     _addHeader(text) {
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(text));
+        const header = new PopupMenu.PopupSeparatorMenuItem(text);
+        this.menu.addMenuItem(header);
+        return header;
     }
 
     _addInfo(text, onActivate = null) {
@@ -313,6 +322,7 @@ class ProximaIndicator extends PanelMenu.Button {
 
     _rebuildMenu() {
         this.menu.removeAll();
+        this._nextHeader = null;
         const now = nowSecs();
 
         if (!this._loaded) {
@@ -340,7 +350,7 @@ class ProximaIndicator extends PanelMenu.Button {
 
         if (next >= 0) {
             const e = events[next];
-            this._addHeader(`Próxima ${countdown(e.start - now)}`);
+            this._nextHeader = {item: this._addHeader(`Próxima ${countdown(e.start, now)}`), start: e.start};
             this._addEvent(e);
             if (e.link) {
                 const join = new PopupMenu.PopupImageMenuItem('Unirse a la reunión', 'camera-web-symbolic');

@@ -67,7 +67,7 @@ gnome-shell ── extension.js ──(subproceso)──> gjs helper/proxima-hel
                  barra y menú  <──── JSON ────  lee, filtra y ordena              (Cuentas en línea)
 ```
 
-La extensión lanza cada 5 minutos, y al abrir el menú si los datos tienen más de 30 s, un **helper** en gjs. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos de los próximos 7 días, aplica los filtros y devuelve un JSON. La cuenta atrás se recalcula cada 30 s sin volver a leer nada.
+La extensión lanza cada 5 minutos, y al abrir el menú si los datos tienen más de 30 s, un **helper** en gjs. El helper abre con libecal los calendarios activos de Evolution Data Server (los mismos que muestra Calendario de GNOME), expande los eventos periódicos de los próximos 7 días, aplica los filtros y devuelve un JSON. La cuenta atrás se recalcula, sin volver a leer nada, en el mismo instante en que cambia el minuto del reloj de la barra: los minutos que faltan son siempre el minuto de inicio menos el que marca el reloj.
 
 libecal nunca se carga dentro de gnome-shell. En Wayland, si gnome-shell falla, se cae la sesión entera; si EDS se cuelga o libecal falla, solo cae el helper. La extensión lo lanza sin bloquear, lo mata si tarda más de 45 s y lo cancela al desactivarse.
 
