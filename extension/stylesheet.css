@@ -1,32 +1,419 @@
-/* Proxima */
+/* Proxima. Colores de la maqueta: acento azul Adwaita #3584e4, ámbar #f6d32d. */
 
-.proxima-panel-label {
-  /* El texto ya llega truncado a 28 caracteres; esto es por si la fuente es muy ancha. */
+/* --- Barra: el propio botón del panel es la pastilla --- */
+
+#panel .panel-button.proxima-button {
+  -natural-hpadding: 10px;
+  -minimum-hpadding: 6px;
+}
+
+#panel .panel-button.proxima-quiet {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+#panel .panel-button.proxima-amber {
+  background-color: rgba(246, 211, 45, 0.16);
+  color: #f8e45c;
+}
+
+#panel .panel-button.proxima-join {
+  background-color: #3584e4;
+  color: #ffffff;
+}
+
+#panel .panel-button.proxima-muted {
+  color: #b9bcc4;
+  font-weight: normal;
+}
+
+.proxima-bar-row {
+  spacing: 7px;
+}
+
+.proxima-bar-label {
+  /* El título ya llega cortado a 28 caracteres; esto es por si la fuente es muy ancha. */
   max-width: 26em;
 }
 
-.proxima-color {
-  width: 4px;
-  height: 14px;
+.proxima-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #f6d32d;
+  box-shadow: 0 0 0 3px rgba(246, 211, 45, 0.25);
+}
+
+.proxima-progress {
+  height: 2px;
+  border-radius: 1px;
+  /* El botón del panel lleva un borde transparente de 3 px: la línea va justo encima. */
+  margin: 0 2px 4px;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.proxima-progress-fill {
+  height: 2px;
+  border-radius: 1px;
+  background-color: #62a0ea;
+}
+
+/* --- Menú: oscuro de serie, claro si el sistema prefiere claro --- */
+
+.proxima-menu .popup-menu-content {
+  width: 396px;
+  padding: 12px;
+  spacing: 0;
+  border-radius: 18px;
+  box-shadow: 0 12px 36px rgba(10, 14, 24, 0.30);
+}
+
+.proxima-menu.proxima-dark,
+.proxima-menu.proxima-dark .popup-menu-content {
+  color: #ffffff;
+}
+
+.proxima-menu.proxima-dark .popup-menu-content {
+  background-color: #242429;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.proxima-menu.proxima-dark.proxima-glass .popup-menu-content {
+  background-color: rgba(36, 36, 41, 0.80);
+}
+
+.proxima-menu.proxima-light,
+.proxima-menu.proxima-light .popup-menu-content {
+  color: #1d1f24;
+}
+
+.proxima-menu.proxima-light .popup-menu-content {
+  background-color: #fafafc;
+  border: 1px solid rgba(20, 24, 36, 0.10);
+}
+
+.proxima-menu.proxima-light.proxima-glass .popup-menu-content {
+  background-color: rgba(250, 250, 252, 0.82);
+}
+
+/* Elementos que solo contienen: sin el relleno de los de lista. */
+.proxima-menu .popup-menu-item.proxima-plain {
+  padding: 0;
+  spacing: 0;
+}
+
+/* No son reactivos y el tema los pinta como desactivados (:insensitive): se quita. */
+.proxima-menu .popup-menu-item.proxima-plain,
+.proxima-menu .popup-menu-item.proxima-plain:insensitive {
+  background-color: transparent;
+}
+
+.proxima-menu.proxima-dark .popup-menu-item.proxima-plain:insensitive {
+  color: #ffffff;
+}
+
+.proxima-menu.proxima-light .popup-menu-item.proxima-plain:insensitive {
+  color: #1d1f24;
+}
+
+.proxima-muted {
+  font-size: 13px;
+}
+
+.proxima-dark .proxima-muted,
+.proxima-dark .proxima-day-head,
+.proxima-dark .proxima-row-icon,
+.proxima-dark .proxima-info {
+  color: #b8bbc3;
+}
+
+.proxima-light .proxima-muted,
+.proxima-light .proxima-day-head,
+.proxima-light .proxima-row-icon,
+.proxima-light .proxima-info {
+  color: #555b69;
+}
+
+.proxima-small {
+  font-size: 12px;
+}
+
+/* Tarjeta de la siguiente */
+
+.proxima-card {
+  padding: 14px;
+  spacing: 10px;
+  border-radius: 14px;
+}
+
+.proxima-dark .proxima-card,
+.proxima-dark .proxima-chip,
+.proxima-dark .proxima-avatar-more,
+.proxima-dark .proxima-icon-button,
+.proxima-dark .proxima-track {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.proxima-light .proxima-card,
+.proxima-light .proxima-chip,
+.proxima-light .proxima-avatar-more,
+.proxima-light .proxima-icon-button,
+.proxima-light .proxima-track {
+  background-color: rgba(20, 24, 36, 0.05);
+}
+
+.proxima-card-head {
+  spacing: 8px;
+}
+
+.proxima-card-label {
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+}
+
+.proxima-dark .proxima-card-label {
+  color: #62a0ea;
+}
+
+.proxima-light .proxima-card-label {
+  color: #1c71d8;
+}
+
+.proxima-chip {
+  spacing: 6px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.proxima-dark .proxima-chip {
+  color: #b8bbc3;
+}
+
+.proxima-light .proxima-chip {
+  color: #555b69;
+}
+
+.proxima-card-title {
+  font-size: 17px;
+  font-weight: bold;
+}
+
+.proxima-card-people {
+  spacing: 8px;
+}
+
+.proxima-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+  font-size: 11px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.proxima-dark .proxima-avatar-more {
+  color: #ffffff;
+}
+
+.proxima-light .proxima-avatar-more {
+  color: #1d1f24;
+}
+
+.proxima-calendar {
+  spacing: 6px;
+}
+
+.proxima-cal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #3584e4;
+}
+
+.proxima-card-actions {
+  spacing: 8px;
+}
+
+.proxima-join-button {
+  height: 40px;
+  border-radius: 10px;
+  background-color: #3584e4;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.proxima-join-button:hover,
+.proxima-join-button:focus {
+  background-color: #4a90e8;
+}
+
+.proxima-join-button:active {
+  background-color: #2a6fc4;
+}
+
+.proxima-join-content {
+  spacing: 8px;
+}
+
+.proxima-icon-button {
+  width: 44px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.proxima-dark .proxima-icon-button:hover,
+.proxima-dark .proxima-icon-button:focus,
+.proxima-dark .proxima-link-button:hover,
+.proxima-dark .proxima-link-button:focus {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.proxima-light .proxima-icon-button:hover,
+.proxima-light .proxima-icon-button:focus,
+.proxima-light .proxima-link-button:hover,
+.proxima-light .proxima-link-button:focus {
+  background-color: rgba(20, 24, 36, 0.10);
+}
+
+/* Línea del día */
+
+.proxima-day-item {
+  margin-top: 14px;
+}
+
+.proxima-day {
+  spacing: 6px;
+  padding: 4px 4px 0;
+}
+
+.proxima-free {
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.proxima-dark .proxima-free {
+  color: #57e389;
+}
+
+.proxima-light .proxima-free {
+  color: #1b7f4b;
+}
+
+.proxima-track {
+  height: 10px;
+  border-radius: 5px;
+}
+
+.proxima-block {
+  border-radius: 3px;
+  background-color: #62a0ea;
+}
+
+.proxima-now {
+  width: 2px;
+}
+
+.proxima-dark .proxima-now {
+  background-color: #ff7b63;
+}
+
+.proxima-light .proxima-now {
+  background-color: #e01b24;
+}
+
+/* Lista por días */
+
+.proxima-head-item {
+  margin-top: 12px;
+}
+
+.proxima-day-head {
+  padding: 6px 8px 4px;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+}
+
+.proxima-menu .popup-menu-item.proxima-row {
+  min-height: 36px;
+  padding: 0 8px;
+  spacing: 10px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.proxima-light .popup-menu-item.proxima-row:hover,
+.proxima-light .popup-menu-item.proxima-row:focus {
+  background-color: rgba(20, 24, 36, 0.07);
+}
+
+.proxima-row-bar {
+  width: 3px;
+  height: 18px;
   border-radius: 2px;
-  margin-right: 8px;
+  background-color: #62a0ea;
 }
 
-.proxima-event-label {
-  max-width: 32em;
+.proxima-row-time {
+  width: 42px;
+  font-weight: bold;
+  font-feature-settings: "tnum";
 }
 
-.proxima-copy {
-  padding: 2px 6px;
-  margin-left: 8px;
-  border-radius: 6px;
+.proxima-badge {
+  padding: 2px 7px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: bold;
+  background-color: rgba(246, 211, 45, 0.20);
 }
 
-.proxima-copy:hover,
-.proxima-copy:focus {
-  background-color: rgba(127, 127, 127, 0.25);
+.proxima-dark .proxima-badge {
+  color: #f8e45c;
+}
+
+.proxima-light .proxima-badge {
+  color: #7a5d00;
 }
 
 .proxima-info {
-  font-size: 0.9em;
+  font-size: 13px;
+}
+
+/* Pie */
+
+.proxima-foot-item {
+  margin-top: 10px;
+}
+
+.proxima-hline {
+  height: 1px;
+}
+
+.proxima-dark .proxima-hline {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+.proxima-light .proxima-hline {
+  background-color: rgba(20, 24, 36, 0.10);
+}
+
+.proxima-foot-row {
+  padding: 6px 0 0;
+}
+
+.proxima-link-button {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.proxima-dark .proxima-link-button {
+  color: #ffffff;
+}
+
+.proxima-light .proxima-link-button {
+  color: #1d1f24;
 }
