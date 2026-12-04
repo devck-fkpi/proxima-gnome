@@ -3,10 +3,10 @@
 import System from 'system';
 
 import {
-    attendeeList, avatarColor, avatarRow, barState, cardLabel, countdown, dayOffset, dayTimeline,
-    durationText, followOf, groupByDay, hhmm, initials, isDeclined, isFollowing, isFollowUp, meetingLink,
-    minutesUntil, placeName, selectEvents, serviceName, startOfDay, timeRange, truncate, validColor,
-    DEFAULT_DURATION_MIN, MAX_EVENTS,
+    attendeeList, avatarColor, avatarRow, barState, cardLabel, countdown, dayOffset, dayTimeline, dndAction,
+    dueReminders, durationText, followOf, followUpText, groupByDay, hhmm, inMeeting, initials, isDeclined,
+    isFollowing, isFollowUp, meetingLink, minutesUntil, placeName, reminderKey, reminderText, selectEvents,
+    serviceName, startOfDay, timeRange, truncate, validColor, DEFAULT_DURATION_MIN, MAX_EVENTS,
 } from '../extension/lib/logic.js';
 
 let failed = 0;
@@ -321,6 +321,42 @@ eq(dayTimeline([manana], at(12, 0, 0)), null, 'solo mañana, sin línea');
 const deAyer = {title: 'Noche', start: at(23, 0, 0) - 86400, end: at(1, 0, 0), color: null};
 eq(dayTimeline([deAyer], at(0, 30, 0)).label, 'Hoy, 0:00 a 19:00', 'la que viene de ayer empieza a las 0:00');
 eq(dayTimeline([deAyer], at(0, 30, 0)).blocks[0].left, 0, 'y su bloque empieza al principio');
+
+// --- Avisos ---
+const plan2 = {...plan, uid: 'plan', service: 'Google Meet', attendees: asist.concat(asist, asist)};
+const daily2 = {...daily, uid: 'daily'};
+const kinds = (evs, now, opts, sent) => dueReminders(evs, now, opts, sent).map(r => [r.kind, r.index]);
+eq(kinds([plan2], at(16, 29, 0)), [['start', 0]], 'aviso 1 min antes');
+eq(kinds([plan2], at(16, 28, 0)), [], 'a 2 min, con 1 de antelación, aún no');
+eq(kinds([plan2], at(16, 26, 0), {before: 5}), [['start', 0]], 'con 5 de antelación, a 4 min (la sesión empezó tarde)');
+eq(kinds([plan2], at(16, 30, 0), {before: 5}), [], 'ya empezada, sin aviso de inicio');
+eq(kinds([plan2], at(16, 29, 0), {before: 0}), [], 'antelación 0: sin aviso');
+eq(kinds([plan2], at(16, 29, 0), {}, new Set([reminderKey('start', plan2)])), [], 'no se repite');
+eq(kinds([plan2, daily2], at(17, 10, 0)), [['followup', 0]], 'seguida: 5 min antes de acabar');
+eq(kinds([plan2, daily2], at(17, 9, 0)), [], 'seguida: a 6 min, aún no');
+eq(kinds([plan2, daily2], at(17, 14, 0)), [['followup', 0], ['start', 1]], 'último minuto: los dos avisos');
+eq(kinds([plan2, daily2], at(17, 10, 0), {backToBack: false}), [], 'seguida desactivada');
+eq(kinds([plan2, {...daily2, start: daily2.start + 60}], at(17, 10, 0)), [], 'con hueco no hay aviso de seguida');
+eq(dueReminders([plan2, daily2], at(17, 10, 0))[0].follow, 1, 'el aviso de seguida sabe cuál viene');
+
+eq(reminderText(plan2, at(16, 29, 0)), {title: 'Planificación en 1 min', body: '16:30 · Google Meet · 6 asistentes'},
+    'texto del aviso');
+eq(reminderText({...plan2, service: null, place: 'Sala Norte', attendees: [asist[0]]}, at(16, 31, 0)),
+    {title: 'Planificación ha empezado', body: '16:30 · Sala Norte · 1 asistente'}, 'aviso recordado tras empezar');
+eq(reminderText({...plan2, service: null, attendees: []}, at(16, 25, 0)).body, '16:30', 'aviso sin más datos');
+eq(followUpText(plan2, daily2, at(17, 10, 0)),
+    {title: 'Quedan 5 min · después, Daily', body: 'Daily empieza a las 17:15, sin hueco entre medias'},
+    'texto del aviso de seguida');
+
+// --- No molestar ---
+eq([inMeeting([plan], at(16, 29, 0)), inMeeting([plan], at(16, 30, 0)), inMeeting([plan], at(17, 15, 0))],
+    [false, true, false], 'en reunión desde el minuto de inicio hasta el fin');
+eq(dndAction({enabled: true, meeting: true, active: false}), 'on', 'No molestar: se pone al entrar');
+eq(dndAction({enabled: true, meeting: true, active: true}), null, 'No molestar: ya puesto');
+eq(dndAction({enabled: true, meeting: false, active: true}), 'restore', 'No molestar: se quita al acabar');
+eq(dndAction({enabled: false, meeting: true, active: true}), 'restore', 'No molestar: se quita al desactivar la opción');
+eq(dndAction({enabled: false, meeting: true, active: false}), null, 'No molestar: opción apagada, no se toca');
+eq(dndAction({enabled: true, meeting: false, active: false}), null, 'No molestar: fuera de reunión, no se toca');
 
 print(`${passed} correctos, ${failed} fallidos`);
 System.exit(failed ? 1 : 0);
