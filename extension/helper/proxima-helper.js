@@ -4,14 +4,16 @@
 // Corre como subproceso de la extensión para no cargar libecal dentro de gnome-shell:
 // si EDS se cuelga o libecal falla, cae este proceso, no la sesión.
 //
-//   gjs -m proxima-helper.js
+//   gjs -m proxima-helper.js                      # reuniones
+//   gjs -m proxima-helper.js --hide UID --hide UID  # sin esos calendarios
+//   gjs -m proxima-helper.js --sources            # solo la lista de calendarios (para Ajustes)
 //
 // Variables de entorno:
 //   PROXIMA_FIXTURE=fichero.json  usa eventos de prueba en vez de EDS (ver tests/fixtures).
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {selectEvents, startOfDay} from '../lib/logic.js';
+import {selectEvents, startOfDay, validColor} from '../lib/logic.js';
 
 const CONNECT_WAIT_SECS = 5;
 
@@ -19,34 +21,86 @@ function out(obj) {
     print(JSON.stringify(obj));
 }
 
-/** Eventos de prueba con horas relativas a ahora (`offsetMin`, `durationMin`). */
-function fixtureEvents(path, now) {
+function readFixture(path) {
     const [, bytes] = GLib.file_get_contents(path);
-    const data = JSON.parse(new TextDecoder().decode(bytes));
-    return data.events.map(e => ({
-        attendees: [],
-        selfEmails: [],
-        texts: [],
-        calendar: 'Trabajo',
-        calendarId: 'fixture',
-        ...e,
-        start: now + Math.round(e.offsetMin * 60),
-        end: now + Math.round((e.offsetMin + (e.durationMin ?? 30)) * 60),
-    }));
+    return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-async function edsEvents(now, until) {
-    // Imports dinámicos: con PROXIMA_FIXTURE no hace falta EDS instalado.
+/** Eventos de prueba con horas relativas a ahora (`offsetMin`, `durationMin`). */
+function fixtureEvents(path, now, hidden) {
+    const data = readFixture(path);
+    const names = new Map((data.calendars ?? []).map(c => [c.id, c.name]));
+    return data.events
+        .map(e => ({
+            attendees: [],
+            selfEmails: [],
+            texts: [],
+            calendarId: 'trabajo',
+            ...e,
+            start: now + Math.round(e.offsetMin * 60),
+            end: now + Math.round((e.offsetMin + (e.durationMin ?? 30)) * 60),
+        }))
+        .map(e => ({calendar: names.get(e.calendarId) ?? 'Trabajo', ...e}))
+        .filter(e => !hidden.has(e.calendarId));
+}
+
+/** Argumentos: `--sources` y `--hide UID` (repetible). */
+function parseArgs(argv) {
+    const hidden = new Set();
+    let sources = false;
+    for (let i = 0; i < argv.length; i++) {
+        if (argv[i] === '--sources')
+            sources = true;
+        else if (argv[i] === '--hide' && i + 1 < argv.length)
+            hidden.add(argv[++i]);
+    }
+    return {sources, hidden};
+}
+
+async function openRegistry() {
     const {default: EDataServer} = await import('gi://EDataServer?version=1.2');
+    return {EDataServer, registry: EDataServer.SourceRegistry.new_sync(null)};
+}
+
+// Liberar el registro antes de que gjs recoja basura al salir: si no, source_registry_dispose
+// itera el bucle principal durante el GC final y gjs muere con SIGSEGV.
+function closeRegistry(registry) {
+    registry.run_dispose();
+    const ctx = GLib.MainContext.default();
+    while (ctx.iteration(false))
+        ;
+}
+
+/** Calendarios activos y marcados, como los que lee edsEvents, sin abrir ninguno. */
+async function edsSources() {
+    const {EDataServer, registry} = await openRegistry();
+    try {
+        return registry.list_sources(EDataServer.SOURCE_EXTENSION_CALENDAR)
+            .filter(source => registry.check_enabled(source) &&
+                source.get_extension(EDataServer.SOURCE_EXTENSION_CALENDAR).get_selected())
+            .map(source => ({
+                id: source.get_uid(),
+                name: source.get_display_name(),
+                color: validColor(source.get_extension(EDataServer.SOURCE_EXTENSION_CALENDAR).get_color()),
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+    } finally {
+        closeRegistry(registry);
+    }
+}
+
+async function edsEvents(now, until, hidden) {
+    // Imports dinámicos: con PROXIMA_FIXTURE no hace falta EDS instalado.
+    const {EDataServer, registry} = await openRegistry();
     const {default: ECal} = await import('gi://ECal?version=2.0');
     const {default: ICalGLib} = await import('gi://ICalGLib?version=3.0');
 
-    const registry = EDataServer.SourceRegistry.new_sync(null);
     const clients = [];
     const raw = [];
     let failedSources = 0;
     let badEvents = 0;
     let calendars = 0;
+    let hiddenCount = 0;
     const tz = ECal.util_get_system_timezone();
 
     const toUnix = t => t.as_timet_with_zone(t.get_timezone() ?? tz);
@@ -107,6 +161,11 @@ async function edsEvents(now, until) {
             // Solo los calendarios activos y marcados, como el calendario de la propia shell.
             if (!registry.check_enabled(source) || !cal.get_selected())
                 continue;
+            // Los que se han apagado en Ajustes de Proxima ni se abren.
+            if (hidden.has(source.get_uid())) {
+                hiddenCount++;
+                continue;
+            }
 
             let client;
             try {
@@ -152,16 +211,11 @@ async function edsEvents(now, until) {
             }
         }
     } finally {
-        // Liberar el registro antes de que gjs recoja basura al salir: si no,
-        // source_registry_dispose itera el bucle principal durante el GC final y gjs muere
-        // con SIGSEGV. Los clientes no se liberan a mano: run_dispose() en un ECal.Client
-        // con señales pendientes también revienta. Se sueltan solos al salir.
-        registry.run_dispose();
-        const ctx = GLib.MainContext.default();
-        while (ctx.iteration(false))
-            ;
+        // Los clientes no se liberan a mano: run_dispose() en un ECal.Client con señales
+        // pendientes revienta. Se sueltan solos al salir.
+        closeRegistry(registry);
     }
-    return {raw, calendars, failedSources, badEvents};
+    return {raw, calendars, failedSources, badEvents, hidden: hiddenCount};
 }
 
 async function main() {
@@ -172,14 +226,21 @@ async function main() {
     const from = Math.min(dayStart, now - 3600);
     const until = now + 7 * 86400;
     const fixture = GLib.getenv('PROXIMA_FIXTURE');
+    const args = parseArgs(System.programArgs);
 
-    let raw, calendars = 1, failedSources = 0, badEvents = 0;
+    if (args.sources) {
+        const sources = fixture ? readFixture(fixture).calendars ?? [] : await edsSources();
+        out({ok: true, sources});
+        return;
+    }
+
+    let raw, calendars = 1, failedSources = 0, badEvents = 0, hidden = 0;
     if (fixture)
-        raw = fixtureEvents(fixture, now);
+        raw = fixtureEvents(fixture, now, args.hidden);
     else
-        ({raw, calendars, failedSources, badEvents} = await edsEvents(from, until));
+        ({raw, calendars, failedSources, badEvents, hidden} = await edsEvents(from, until, args.hidden));
 
-    out({ok: true, now, calendars, failedSources, badEvents, events: selectEvents(raw, now, dayStart)});
+    out({ok: true, now, calendars, hidden, failedSources, badEvents, events: selectEvents(raw, now, dayStart)});
 }
 
 try {

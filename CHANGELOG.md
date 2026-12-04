@@ -2,7 +2,16 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [SemVer](https://semver.org/lang/es/).
 
-## Sin publicar
+## 0.2.0 - 2026-12-04
+
+### Añadido
+
+- Ajustes (desde Extensiones o el engranaje del menú): formato de la barra (Automático, Compacto o Completo), mostrar cuando no hay reuniones, menú translúcido, aviso antes de empezar, aviso de reunión seguida, No molestar durante las reuniones, calendarios visibles y atajo. Los valores de serie dejan Proxima como sin ajustes.
+- Notificación antes de empezar (1 minuto de serie) con «Unirse» y «Recordar en 2 min», y 5 minutos antes de acabar una reunión con otra justo detrás, con «Unirse a la siguiente».
+- Atajo <kbd>Super</kbd>+<kbd>J</kbd> para unirse a la reunión en curso o la siguiente.
+- No molestar durante las reuniones (desactivado de serie). Se restaura siempre: al acabar la reunión, al apagar la opción o la extensión, y al volver a cargarla tras una caída de la shell.
+- El helper acepta `--hide UID` para no abrir los calendarios ocultos y `--sources` para listar los calendarios en los ajustes.
+- El helper da también la ubicación, los asistentes con nombre, el calendario y las reuniones ya terminadas hoy. Si un evento no tiene hora de fin, dura 30 min.
 
 ### Cambiado
 
@@ -10,10 +19,6 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Menú nuevo: tarjeta de la siguiente reunión (servicio, título entero, horas y duración, iniciales de los asistentes, calendario, «Unirse a la reunión», copiar enlace y abrir en Calendario), la línea del día con el tiempo libre, la lista por días con «Seguida» e icono de videollamada o presencial, y pie con «Abrir Calendario».
 - El menú sigue el esquema claro u oscuro del sistema y es translúcido.
 - Un clic en una reunión sin enlace la abre en Calendario.
-
-### Añadido
-
-- El helper da también la ubicación, los asistentes con nombre, el calendario y las reuniones ya terminadas hoy. Si un evento no tiene hora de fin, dura 30 min.
 
 ### Corregido
 

@@ -15,6 +15,10 @@ export const IMMINENT_MIN = 10;
 export const FOLLOW_WARN_MIN = 10;
 /** Si un evento llega sin hora de fin, dura esto. */
 export const DEFAULT_DURATION_MIN = 30;
+/** El aviso de reunión seguida salta a estos minutos del final. */
+export const FOLLOW_NOTIFY_MIN = 5;
+/** «Recordar en 2 min». */
+export const SNOOZE_MIN = 2;
 /** Asistentes que se ven con sus iniciales; el resto va en «+N». */
 export const MAX_AVATARS = 3;
 /** La línea del día cubre al menos de 9:00 a 19:00. */
@@ -651,4 +655,105 @@ export function groupByDay(events, now, skip = -1) {
         }
     });
     return groups;
+}
+
+/**
+ * ¿Hay alguna reunión en curso?
+ *
+ * @param {object[]} events
+ * @param {number} now
+ * @returns {boolean}
+ */
+export function inMeeting(events, now) {
+    return events.some(e => e.end > now && minutesUntil(e.start, now) <= 0);
+}
+
+/**
+ * Clave de un aviso: tipo, UID e inicio (el UID se repite en las periódicas).
+ *
+ * @param {string} kind
+ * @param {{uid: string, start: number}} e
+ * @returns {string}
+ */
+export function reminderKey(kind, e) {
+    return `${kind}:${e.uid}:${e.start}`;
+}
+
+/**
+ * Avisos que tocan ahora y no se han dado ya:
+ * - `start`: a `before` minutos o menos del inicio (si la sesión empieza tarde, también).
+ * - `followup`: en los últimos 5 minutos de una reunión con otra justo detrás.
+ *
+ * @param {object[]} events ordenados por inicio
+ * @param {number} now
+ * @param {{before?: number, backToBack?: boolean}} opts `before` 0 desactiva el primero
+ * @param {Set<string>} sent claves ya avisadas
+ * @returns {Array<{kind: string, index: number, follow?: number, key: string}>}
+ */
+export function dueReminders(events, now, {before = 1, backToBack = true} = {}, sent = new Set()) {
+    const due = [];
+    events.forEach((e, i) => {
+        if (!(e.end > now))
+            return;
+        const m = minutesUntil(e.start, now);
+        if (before > 0 && m > 0 && m <= before && !sent.has(reminderKey('start', e)))
+            due.push({kind: 'start', index: i, key: reminderKey('start', e)});
+        if (!backToBack || m > 0)
+            return;
+        const left = minutesUntil(e.end, now);
+        const follow = followOf(events, i);
+        if (follow >= 0 && left > 0 && left <= FOLLOW_NOTIFY_MIN && !sent.has(reminderKey('followup', e)))
+            due.push({kind: 'followup', index: i, follow, key: reminderKey('followup', e)});
+    });
+    return due;
+}
+
+/**
+ * Texto del aviso antes de empezar: «Planificación en 1 min» y «16:30 · Google Meet · 6 asistentes».
+ *
+ * @param {object} e
+ * @param {number} now
+ * @returns {{title: string, body: string}}
+ */
+export function reminderText(e, now) {
+    const name = truncate(e.title, 60);
+    const title = minutesUntil(e.start, now) > 0 ? `${name} ${countdown(e.start, now)}` : `${name} ha empezado`;
+    const parts = [hhmm(e.start)];
+    if (e.service || e.place)
+        parts.push(e.service ?? e.place);
+    const n = e.attendees?.length ?? 0;
+    if (n > 0)
+        parts.push(n === 1 ? '1 asistente' : `${n} asistentes`);
+    return {title, body: parts.join(' · ')};
+}
+
+/**
+ * Texto del aviso de reunión seguida: «Quedan 5 min · después, Daily».
+ *
+ * @param {object} current
+ * @param {object} next
+ * @param {number} now
+ * @returns {{title: string, body: string}}
+ */
+export function followUpText(current, next, now) {
+    const name = truncate(next.title, 60);
+    return {
+        title: `Quedan ${durationText(Math.max(1, minutesUntil(current.end, now)))} · después, ${name}`,
+        body: `${name} empieza a las ${hhmm(next.start)}, sin hueco entre medias`,
+    };
+}
+
+/**
+ * Qué hacer con No molestar: ponerlo al entrar en una reunión, restaurarlo al acabar o si se
+ * desactiva la opción. Solo se restaura lo que Proxima puso (`active`).
+ *
+ * @param {{enabled: boolean, meeting: boolean, active: boolean}} s
+ * @returns {'on'|'restore'|null}
+ */
+export function dndAction({enabled, meeting, active}) {
+    if (enabled && meeting && !active)
+        return 'on';
+    if (active && !(enabled && meeting))
+        return 'restore';
+    return null;
 }

@@ -3,6 +3,7 @@
   "name": "Proxima",
   "description": "La próxima reunión en la barra superior, con cuenta atrás y unión en un clic. Lee los calendarios de Cuentas en línea (Evolution Data Server).",
   "shell-version": ["45", "46", "47", "48", "49", "50"],
-  "version-name": "0.1.0",
-  "url": "https://github.com/devck-fkpi/proxima-gnome"
+  "version-name": "0.2.0",
+  "url": "https://github.com/devck-fkpi/proxima-gnome",
+  "settings-schema": "org.gnome.shell.extensions.proxima"
 }

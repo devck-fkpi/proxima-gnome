@@ -8,3 +8,6 @@
 .vscode/
 .idea/
 *.swp
+
+# Esquema compilado: lo genera install.sh en el destino
+extension/schemas/gschemas.compiled

@@ -29,6 +29,7 @@ ext="$T/data/gnome-shell/extensions"
 rm -rf "$ext"
 mkdir -p "$ext"
 cp -r "$repo/extension" "$ext/$uuid"
+glib-compile-schemas --strict "$ext/$uuid/schemas"
 cp -r "$here/harness@proxima.test" "$ext/"
 cp "$here/modes/proxima-test.json" "$T/sysdata/gnome-shell/modes/"
 

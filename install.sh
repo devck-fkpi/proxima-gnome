@@ -19,6 +19,10 @@ case "${1:-}" in
     ;;
 esac
 
+if ! command -v glib-compile-schemas > /dev/null; then
+    echo "Falta glib-compile-schemas (sudo dnf install glib2)." >&2
+    exit 1
+fi
 if ! command -v gjs > /dev/null; then
     echo "Falta gjs (sudo dnf install gjs)." >&2
     exit 1
@@ -31,6 +35,7 @@ fi
 rm -rf "$dest"
 mkdir -p "$dest"
 cp -r "$repo/extension/." "$dest/"
+glib-compile-schemas "$dest/schemas"
 echo "Instalada en $dest"
 
 # Prueba rápida del helper: dice si llega a los calendarios, sin enseñar ninguna reunión.
