@@ -147,7 +147,7 @@ function captureShortcut(parent, onDone) {
         transient_for: parent,
         modal: true,
         default_width: 420,
-        default_height: 260,
+        default_height: 320,
         title: 'Atajo',
     });
     const view = new Adw.ToolbarView();
@@ -156,6 +156,7 @@ function captureShortcut(parent, onDone) {
         icon_name: 'preferences-desktop-keyboard-shortcuts-symbolic',
         title: 'Pulsa la combinación nueva',
         description: 'Esc para cancelar · Retroceso para quitar el atajo',
+        css_classes: ['compact'],
     }));
     dialog.set_content(view);
 
