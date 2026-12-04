@@ -3,7 +3,7 @@
 import System from 'system';
 
 import {
-    countdown, dayOffset, groupByDay, isDeclined, meetingLink, nextIndex, panelState,
+    countdown, dayOffset, groupByDay, isDeclined, meetingLink, minutesUntil, nextIndex, panelState,
     selectEvents, truncate, validColor, MAX_EVENTS,
 } from '../extension/lib/logic.js';
 
@@ -43,16 +43,44 @@ eq(meetingLink(['https://example.com', 'Ubicación https://meet.google.com/x', '
     'https://meet.google.com/x', 'el orden de los textos manda (URL, ubicación, descripción)');
 
 // --- Cuenta atrás (casos del original) ---
-eq(countdown(-10), 'ahora', 'pasada');
-eq(countdown(0), 'ahora', 'justo ahora');
-eq(countdown(1), 'en 1 min', 'redondea hacia arriba');
-eq(countdown(61), 'en 2 min', '61 s');
-eq(countdown(3600), 'en 1 h', 'una hora');
-eq(countdown(68 * 60), 'en 1 h 8 min', 'h y min');
-eq(countdown(48 * 3600), 'en 2 d', 'días exactos');
-eq(countdown(49 * 3600), 'en 2 d 1 h', 'días y horas');
-eq(countdown(43 * 3600 + 30 * 60), 'en 1 d 19 h', 'días y horas sin minutos');
-eq(countdown(24 * 3600 - 1), 'en 1 d', '23:59:59 redondea a 1 d');
+// T0 cae en minuto exacto (1_800_000_000 / 60 = 30_000_000).
+const T0 = 1_800_000_000;
+eq(countdown(T0 - 10, T0), 'ahora', 'pasada');
+eq(countdown(T0, T0), 'ahora', 'justo ahora');
+eq(countdown(T0 + 60, T0 + 59), 'en 1 min', 'último segundo del minuto anterior');
+eq(countdown(T0 + 120, T0 + 59), 'en 2 min', 'a 61 s, el reloj aún marca dos minutos antes');
+eq(countdown(T0 + 3600, T0), 'en 1 h', 'una hora');
+eq(countdown(T0 + 68 * 60, T0), 'en 1 h 8 min', 'h y min');
+eq(countdown(T0 + 48 * 3600, T0), 'en 2 d', 'días exactos');
+eq(countdown(T0 + 49 * 3600, T0), 'en 2 d 1 h', 'días y horas');
+eq(countdown(T0 + 43 * 3600 + 30 * 60, T0), 'en 1 d 19 h', 'días y horas sin minutos');
+eq(countdown(T0 + 86400, T0 + 59), 'en 1 d', 'a las 23:59:59 del día anterior ya es 1 d');
+eq(countdown(T0 + 86400, T0 + 60), 'en 23 h 59 min', 'un minuto después ya no');
+
+// --- Cuenta atrás con el reloj de la barra (bug: iba 1-2 minutos por delante) ---
+// Reunión a las 16:30 en punto, hora local: los minutos que faltan son los que marca el reloj.
+const r1630 = new Date(2026, 11, 3, 16, 30, 0).getTime() / 1000;
+const at = (h, m, s) => new Date(2026, 11, 3, h, m, s).getTime() / 1000;
+const reunion = [{title: 'Revisión', start: r1630, link: 'https://meet.google.com/abc'}];
+eq(panelState(reunion, at(16, 0, 0)).text, 'Revisión en 30 min', 'reloj 16:00, a las 16:00:00');
+eq(panelState(reunion, at(16, 0, 59)).text, 'Revisión en 30 min', 'reloj 16:00, a las 16:00:59');
+eq(panelState(reunion, at(15, 59, 59)).text, 'Revisión en 31 min', 'reloj 15:59, a las 15:59:59');
+eq(panelState(reunion, at(16, 29, 59)).text, 'Revisión en 1 min', 'último segundo antes de empezar');
+eq(panelState(reunion, at(16, 30, 0)).text, 'Unirse - Revisión', 'a las 16:30:00 en punto, Unirse');
+eq(panelState(reunion, at(16, 34, 59)).text, 'Unirse - Revisión', 'Unirse hasta el final del minuto 16:34');
+eq(panelState(reunion, at(16, 35, 0)).text, 'Sin reuniones', 'a las 16:35:00 deja de ser la próxima');
+eq(panelState([{...reunion[0], start: r1630 + 86400 + 3600}], at(16, 0, 59)).text,
+    'Revisión en 1 d 1 h', 'días y horas con la misma cuenta por minutos');
+eq(panelState([{...reunion[0], start: r1630 + 3600}], at(16, 0, 59)).text,
+    'Revisión en 1 h 30 min', 'horas y minutos con la misma cuenta por minutos');
+// Un inicio con segundos (los eventos ficticios de tests/fixtures lo tienen) también va por
+// minuto del reloj: antes daba 31 por redondear hacia arriba los segundos sobrantes.
+eq(panelState([{...reunion[0], start: r1630 + 17}], at(16, 0, 0)).text, 'Revisión en 30 min',
+    'inicio a las 16:30:17: cuenta el minuto 16:30');
+eq(panelState([{...reunion[0], start: r1630 + 17}], at(16, 30, 0)).text, 'Unirse - Revisión',
+    'inicio a las 16:30:17: Unirse desde las 16:30:00, como marca el reloj');
+eq(minutesUntil(r1630, at(16, 0, 30)), 30, 'minutesUntil');
+eq(minutesUntil(r1630, at(16, 31, 0)), -1, 'minutesUntil negativo si ya empezó');
 
 // --- Truncado ---
 eq(truncate('Reunión semanal de equipo muy larga', 10), 'Reunión se…', 'original');

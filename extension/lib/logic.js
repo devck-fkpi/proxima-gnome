@@ -5,7 +5,7 @@ export const DAYS_AHEAD = 7;
 export const MAX_EVENTS = 12;
 export const TITLE_MAX = 28;
 /** Una reunión sigue siendo «la próxima» durante sus primeros 5 minutos. */
-export const JOIN_WINDOW_SECS = 300;
+export const JOIN_WINDOW_MIN = 5;
 
 const LINK_HOSTS = [
     'zoom.us/',
@@ -46,15 +46,33 @@ export function meetingLink(texts) {
 }
 
 /**
- * Cuenta atrás como en el original: «en 52 min», «en 1 h 8 min», «en 2 d 1 h», «ahora».
+ * Minutos que faltan según el reloj de la barra: minuto de inicio menos el minuto que marca
+ * el reloj ahora, sin mirar los segundos. Así a las 16:00:59 una reunión de las 16:30 está
+ * «en 30 min», igual que a las 16:00:00, y a las 15:59:59 «en 31 min».
  *
- * @param {number} secs segundos hasta el inicio
+ * Se cuenta en minutos Unix: todos los husos horarios actuales van en minutos enteros, así
+ * que el cambio de minuto Unix es el mismo que el del reloj local.
+ *
+ * @param {number} start segundos Unix
+ * @param {number} now segundos Unix
+ * @returns {number} negativo si la reunión empezó en un minuto anterior
+ */
+export function minutesUntil(start, now) {
+    return Math.floor(start / 60) - Math.floor(now / 60);
+}
+
+/**
+ * Cuenta atrás como en el original: «en 52 min», «en 1 h 8 min», «en 2 d 1 h», «ahora».
+ * Desde el minuto de inicio en adelante es «ahora».
+ *
+ * @param {number} start segundos Unix
+ * @param {number} now segundos Unix
  * @returns {string}
  */
-export function countdown(secs) {
-    if (secs <= 0)
+export function countdown(start, now) {
+    const m = minutesUntil(start, now);
+    if (m <= 0)
         return 'ahora';
-    const m = Math.ceil(secs / 60);
     const d = Math.floor(m / 1440);
     if (d >= 1) {
         const h = Math.floor((m % 1440) / 60);
@@ -158,14 +176,15 @@ export function validColor(c) {
 }
 
 /**
- * Índice de la próxima reunión: la primera que no lleva más de 5 minutos empezada.
+ * Índice de la próxima reunión: la primera que no lleva más de 5 minutos empezada, contados
+ * en minutos del reloj (de las 16:30:00 a las 16:34:59 para una reunión de las 16:30).
  *
  * @param {Array<{start: number}>} events ordenados por inicio
  * @param {number} now
  * @returns {number} -1 si no hay
  */
 export function nextIndex(events, now) {
-    return events.findIndex(e => e.start - now > -JOIN_WINDOW_SECS);
+    return events.findIndex(e => minutesUntil(e.start, now) > -JOIN_WINDOW_MIN);
 }
 
 /**
@@ -181,10 +200,9 @@ export function panelState(events, now, joined = null) {
     if (next < 0)
         return {text: 'Sin reuniones', join: null, next};
     const e = events[next];
-    const secs = e.start - now;
     const title = truncate(e.title, TITLE_MAX);
-    if (secs > 0)
-        return {text: `${title} ${countdown(secs)}`, join: null, next};
+    if (minutesUntil(e.start, now) > 0)
+        return {text: `${title} ${countdown(e.start, now)}`, join: null, next};
     const join = e.link && e.link !== joined ? e.link : null;
     return {text: `${join ? 'Unirse' : 'Ahora'} - ${title}`, join, next};
 }
