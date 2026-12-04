@@ -153,3 +153,7 @@ Se para con `pkill -f '^gnome-shell --headless --no-x11 --mode=proxima-test'`.
 ## Créditos
 
 Inspirado en [Proxima](https://github.com/fitnesskpi/proxima), la app de barra de menús de macOS de fitnesskpi.
+
+## Licencia
+
+[MIT](LICENSE) © 2026 devck-fkpi
