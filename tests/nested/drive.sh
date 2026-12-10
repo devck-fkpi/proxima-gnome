@@ -30,7 +30,9 @@ screenshot)
 click)
     shell_eval "
         const Clutter = imports.gi.Clutter;
-        const seat = Clutter.get_default_backend().get_default_seat();
+        // GNOME 51 quitó Clutter.get_default_backend(); el contexto del escenario existe desde 47.
+        const backend = global.stage.get_context?.().get_backend() ?? Clutter.get_default_backend();
+        const seat = backend.get_default_seat();
         globalThis.__proximaPointer ??= seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         const p = globalThis.__proximaPointer;
         const t = imports.gi.GLib.get_monotonic_time();
