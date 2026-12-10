@@ -59,7 +59,7 @@ Desde la app Extensiones o con el engranaje del menú. Los valores de serie deja
 
 ## Requisitos
 
-- **GNOME Shell 45 a 50.** Probada en GNOME Shell 50 (Fedora 44, Wayland).
+- **GNOME Shell 45 a 51.** Probada en GNOME Shell 51 (Fedora 45, Wayland) y antes en GNOME Shell 50 (Fedora 44).
 - **`gjs` y Evolution Data Server con su introspección.** En Fedora vienen con GNOME. En Debian y Ubuntu puede hacer falta `sudo apt install gjs gir1.2-ecal-2.0 gir1.2-edataserver-1.2`.
 - **Tu cuenta en Configuración → Cuentas en línea, con «Calendario» activado.** Admite varias cuentas.
 

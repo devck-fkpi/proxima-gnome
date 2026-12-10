@@ -2,6 +2,16 @@
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [SemVer](https://semver.org/lang/es/).
 
+## 0.3.1 - 2026-12-10
+
+### Cambiado
+
+- Compatible con GNOME Shell 51. Probada en GNOME Shell 51.1 (Fedora 45) con la shell aislada: carga, barra, menú, avisos, atajo, No molestar y ajustes, sin errores en el registro.
+
+### Corregido
+
+- `tests/nested/drive.sh click` fallaba en GNOME 51, que quitó `Clutter.get_default_backend()`. Ahora saca el asiento del contexto del escenario y deja la llamada antigua para 45 y 46.
+
 ## 0.3.0 - 2026-12-04
 
 ### Añadido
