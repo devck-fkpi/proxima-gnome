@@ -174,7 +174,7 @@ class ProximaTimelineLayout extends Clutter.LayoutManager {
  * Menú de Proxima. Dos ganchos:
  * - toggle(): mientras hay una reunión empezando con enlace, el clic (o Intro/espacio) en la
  *   barra entra en la llamada en vez de abrir el menú. Es lo que llama PanelMenu.Button al
- *   pulsar, tanto con ClickGesture (GNOME 50) como con vfunc_event (45–48).
+ *   pulsar, tanto con ClickGesture (GNOME 50 y 51) como con vfunc_event (45–48).
  * - open(): el contenido se construye justo antes de abrir; PopupMenu no abre un menú vacío.
  */
 class ProximaMenu extends PopupMenu.PopupMenu {
